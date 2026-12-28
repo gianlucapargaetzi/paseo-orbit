@@ -53,9 +53,10 @@ export function workflowSteps(metadata: unknown, status: string): Session["subag
       ? [
           {
             id: `step:${step.id}`,
-            label: step.label,
-            // A closed session runs nothing, whatever was written last.
-            running: step.state === "running" && status !== "closed",
+            // Some workflows name a step after its whole task.
+            label: step.label.length > 24 ? `${step.label.slice(0, 23).trimEnd()}…` : step.label,
+            // A closed or failed session runs nothing, whatever was written last.
+            running: step.state === "running" && status !== "closed" && status !== "error",
             failed: step.state === "failed",
             step: true,
             run: typeof step.run === "string" ? step.run : "",
@@ -282,6 +283,11 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
     if (!id || !listed.has(keyOf(r.host.serverId, id))) top.push(r.node);
   }
   return top;
+}
+
+/** Whether workflow steps hang under a node, at any depth. */
+export function hasSteps(node: Node): boolean {
+  return node.children.some((child) => child.step || hasSteps(child));
 }
 
 /** Each step of a workflow run paired with the one started after it. `nodes` keep start order. */

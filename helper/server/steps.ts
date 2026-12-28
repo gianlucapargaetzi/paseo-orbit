@@ -68,7 +68,12 @@ export async function readSteps(session: string, cutOff: ReadonlySet<string> = n
       const journal = await optional(file);
       if (!journal) return { started: 0, steps: [] };
       const info = await stat(file).catch(() => null);
-      let steps = readRun(journal, await optional(path.join(session, "workflows", `${run}.json`)), run);
+      // A resumed run keeps its folder and the end record of the attempt before. A journal
+      // written well after that record means the run goes on.
+      const record = path.join(session, "workflows", `${run}.json`);
+      const ended = await stat(record).catch(() => null);
+      const resumed = !!info && !!ended && info.mtimeMs > ended.mtimeMs + 5000;
+      let steps = readRun(journal, resumed ? null : await optional(record), run);
       if (cutOff.has(run))
         steps = steps.map((s) => (s.going ? { ...s, going: false, state: s.state === "running" ? "failed" : s.state } : s));
       return { started: info?.birthtimeMs || info?.mtimeMs || 0, steps };
