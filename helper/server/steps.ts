@@ -1,6 +1,6 @@
 // Reads what Claude Code writes about a workflow run. It is Claude Code's own format and may
 // change with an update, so anything unexpected is left out, never an error.
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 export type Step = {
@@ -55,16 +55,29 @@ export function readRun(journal: string, summary: string | null, run = ""): Step
 
 const optional = (file: string) => readFile(file, "utf8").catch(() => null);
 
-/** The steps of every run of one session, given its folder under `.claude/projects`. */
-export async function readSteps(session: string): Promise<Step[]> {
+/**
+ * The steps of every run of one session, given its folder under `.claude/projects`, oldest run
+ * first and unended ones last. `cutOff` names runs that ended without a summary.
+ */
+export async function readSteps(session: string, cutOff: ReadonlySet<string> = new Set()): Promise<Step[]> {
   const root = path.join(session, "subagents", "workflows");
-  const runs = await readdir(root).catch(() => []);
-  const steps = await Promise.all(
-    runs.map(async (run) => {
-      const journal = await optional(path.join(root, run, "journal.jsonl"));
-      return journal ? readRun(journal, await optional(path.join(session, "workflows", `${run}.json`)), run) : [];
+  const names = await readdir(root).catch(() => []);
+  const runs = await Promise.all(
+    names.map(async (run) => {
+      const file = path.join(root, run, "journal.jsonl");
+      const journal = await optional(file);
+      if (!journal) return { started: 0, steps: [] };
+      const info = await stat(file).catch(() => null);
+      let steps = readRun(journal, await optional(path.join(session, "workflows", `${run}.json`)), run);
+      if (cutOff.has(run))
+        steps = steps.map((s) => (s.going ? { ...s, going: false, state: s.state === "running" ? "failed" : s.state } : s));
+      return { started: info?.birthtimeMs || info?.mtimeMs || 0, steps };
     }),
   );
-  // Metadata travels with every update of the session, so it is kept short.
-  return steps.flat().slice(-30);
+  const going = (run: { steps: Step[] }) => Number(run.steps.some((s) => s.going));
+  // Metadata travels with every update of the session, so it is kept short: the latest stay.
+  return runs
+    .sort((a, b) => going(a) - going(b) || a.started - b.started)
+    .flatMap((run) => run.steps)
+    .slice(-30);
 }

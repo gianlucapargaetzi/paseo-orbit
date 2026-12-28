@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { readRun, readSteps } from "../helper/server/steps.ts";
 import { buildTree, chain, dropFinished, needingYou, onlyActive, seats, workflowSteps } from "../client/model.ts";
@@ -88,4 +91,25 @@ test("steps sit close together, others share the rest of the ring", () => {
   assert.equal(other, 0.5 + (Math.PI * 2 - 0.5) / 2);
   const many = seats(Array.from({ length: 20 }, () => node(true)), 0.5);
   assert.ok(many[19]! < Math.PI * 2);
+});
+
+test("the running run and then the newest survive the cap, whatever the folders are called", async () => {
+  const session = await mkdtemp(path.join(tmpdir(), "orbit-steps-"));
+  const write = async (run: string, count: number, ended: boolean) => {
+    const folder = path.join(session, "subagents", "workflows", run);
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "journal.jsonl"), Array.from({ length: count }, (_, i) => started(`${run}-${i}`, `${run}-${i}`)).join("\n"));
+    await mkdir(path.join(session, "workflows"), { recursive: true });
+    if (ended) await writeFile(path.join(session, "workflows", `${run}.json`), summary({}));
+    await new Promise((done) => setTimeout(done, 20));
+  };
+  await write("wf_running", 9, false);
+  await write("wf_zz_old", 30, true);
+  await write("wf_aa_new", 2, true);
+  const steps = await readSteps(session);
+  assert.equal(steps.length, 30);
+  assert.deepEqual([...new Set(steps.map((s) => s.run))], ["wf_zz_old", "wf_aa_new", "wf_running"]);
+  // A run that was cut off leaves no summary; it is over once its session closed.
+  assert.ok((await readSteps(session, new Set(["wf_running"]))).every((s) => !s.going && s.state !== "running"));
+  await rm(session, { recursive: true });
 });
