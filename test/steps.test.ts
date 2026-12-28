@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { readRun, readSteps } from "../helper/server/steps.ts";
-import { buildTree, chain, dropFinished, needingYou, onlyActive, seats, workflowSteps } from "../client/model.ts";
+import { buildTree, chain, dropFinished, hasSteps, needingYou, onlyActive, seats, workflowSteps } from "../client/model.ts";
 
 const line = (o: object) => JSON.stringify(o);
 const started = (agentId: string, label: string, key = label) => line({ type: "started", key, agentId, label, phase: "P" });
@@ -110,6 +110,36 @@ test("the running run and then the newest survive the cap, whatever the folders 
   assert.equal(steps.length, 30);
   assert.deepEqual([...new Set(steps.map((s) => s.run))], ["wf_zz_old", "wf_aa_new", "wf_running"]);
   // A run that was cut off leaves no summary; it is over once its session closed.
-  assert.ok((await readSteps(session, new Set(["wf_running"]))).every((s) => !s.going && s.state !== "running"));
+  const cut = new Map([["wf_running", Date.now()]]);
+  assert.ok((await readSteps(session, cut)).every((s) => !s.going && s.state !== "running"));
+  const later = new Date(Date.now() + 60_000);
+  await utimes(path.join(session, "subagents", "workflows", "wf_running", "journal.jsonl"), later, later);
+  assert.ok((await readSteps(session, cut)).some((s) => s.going && s.state === "running"));
   await rm(session, { recursive: true });
+});
+
+test("steps are found however deep their session sits, and an errored session runs none", () => {
+  const node = (children: any[] = [], step = false) => ({ step, children }) as any;
+  assert.ok(hasSteps(node([node([node([], true)])])));
+  assert.ok(!hasSteps(node([node([node()])])));
+  assert.equal(workflowSteps({ "orbit.steps": [{ id: "1", label: "x", state: "running", going: true }] }, "error")[0]!.running, false);
+});
+
+test("a resumed run is running again, although the end record of the last attempt is still there", async () => {
+  const session = await mkdtemp(path.join(tmpdir(), "orbit-steps-"));
+  const journal = path.join(session, "subagents", "workflows", "wf_1", "journal.jsonl");
+  await mkdir(path.dirname(journal), { recursive: true });
+  await mkdir(path.join(session, "workflows"), { recursive: true });
+  await writeFile(journal, started("1", "tdd"));
+  await writeFile(path.join(session, "workflows", "wf_1.json"), summary({ "1": "error" }));
+  assert.equal((await readSteps(session))[0]!.going, false);
+  const later = new Date(Date.now() + 60_000);
+  await utimes(journal, later, later);
+  assert.deepEqual((await readSteps(session)).map((s) => [s.state, s.going]), [["running", true]]);
+  await rm(session, { recursive: true });
+});
+
+test("a long step name is cut short", () => {
+  const [step] = workflowSteps({ "orbit.steps": [{ id: "1", label: 'verify the slice "Slice 1: show the number"' }] }, "idle");
+  assert.equal(step!.label, 'verify the slice "Slice…');
 });

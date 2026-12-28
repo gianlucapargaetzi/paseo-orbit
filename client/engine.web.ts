@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { details } from "./hover";
-import { chain, seats, type Node, type Pull, type State } from "./model";
+import { chain, hasSteps, seats, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -525,8 +525,17 @@ export function createEngine(
     const at = new Map<string, { x: number; y: number }>();
     moons.forEach((moon, i) => {
       const angle = time / 2200 + angles[i]!;
-      const x = cm.x + Math.cos(angle) * cm.size * 1.25;
-      const y = cm.y + Math.sin(angle) * cm.size * 0.7;
+      // A session with steps under it sits further out, to leave room for its own ring.
+      const out = hasSteps(moon) ? 1.7 : 1;
+      let x = cm.x + Math.cos(angle) * cm.size * 1.25 * out;
+      let y = cm.y + Math.sin(angle) * cm.size * 0.7 * out;
+      // A ring of rings can reach past the edge of a narrow view.
+      if (out > 1) {
+        const halfW = view.width / view.scale / 2 - cm.size * 1.5;
+        const halfH = full.height / view.scale / 2 - cm.size;
+        x = Math.max(-halfW, Math.min(halfW, x));
+        y = Math.max(-halfH, Math.min(halfH, y));
+      }
       const depth = (Math.sin(angle) + 1) / 2;
       const size = cm.size * (small ? 0.6 : 0.5);
       at.set(moon.key, { x, y });
@@ -560,6 +569,8 @@ export function createEngine(
       // Where it is, so it can leave from there.
       fx.seen(moon.key, { id: moon.key, phase: "orbiting", x, y, depth, size, alpha: 1, unfold: 1, spark: 0, work: 0, spin: time / 900 + i, nudge: 0, flash: 0, flicker: 0, seed: i * 137, status: "idle", leaveMode: null, tier: tierOf(moon) });
       targets.push({ node: moon, x, y, reach: size });
+      // Its steps are shown from here too, so a build is seen without looking inside anything.
+      if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
     drawChain(far.getContext("2d"), steps, at, time);
   }

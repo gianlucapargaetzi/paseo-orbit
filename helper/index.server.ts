@@ -11,7 +11,7 @@ export default function contribute(server: PluginServerContext) {
   const watched = new Map<string, { timer: ReturnType<typeof setInterval>; close: () => Promise<void> }>();
   const config = process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude");
   /** Runs that were still going when their session closed. Paseo does not bring them back. */
-  const cutOff = new Set<string>();
+  const cutOff = new Map<string, number>();
 
   // A workflow goes on after its turn ends, so a session is watched until it closes.
   server.addHook("agent.turn.before", async ({ agent }, { paseo }) => {
@@ -32,7 +32,7 @@ export default function contribute(server: PluginServerContext) {
         if (!folder) return;
         let steps = await readSteps(folder, cutOff);
         if (closing) {
-          for (const step of steps) if (step.going) cutOff.add(step.run);
+          for (const step of steps) if (step.going) cutOff.set(step.run, Date.now());
           steps = await readSteps(folder, cutOff);
         }
         const next = JSON.stringify(steps);
