@@ -2,7 +2,7 @@ import { getPaseoClient, useHosts, usePaseo, useRpc } from "@getpaseo/plugin/cli
 import { useEffect, useRef, useState } from "react";
 import { pullsRpc } from "../shared/pulls";
 import { subagentsRpc } from "../shared/subagents";
-import { type HostData, PARENT_HOST_LABEL, PARENT_LABEL, LINK_HOST_LABEL, LINK_LABEL, ROLE_LABEL, type Session } from "./model";
+import { type HostData, workflowSteps, PARENT_HOST_LABEL, PARENT_LABEL, LINK_HOST_LABEL, LINK_LABEL, ROLE_LABEL, type Session } from "./model";
 
 const POLL_MS = 2500;
 
@@ -125,9 +125,11 @@ export function useHostData(screenHost: string): HostsState {
           parentHost: a.labels?.[PARENT_HOST_LABEL] ?? a.labels?.[LINK_HOST_LABEL] ?? null,
           role: a.labels?.[ROLE_LABEL] ?? null,
           tasks,
-          subagents:
-            exact?.[a.id] ??
-            [...(watches.get(key)?.calls ?? [])].map(([id, call]) => ({ id, ...call })),
+          subagents: [
+            ...(exact?.[a.id] ??
+              [...(watches.get(key)?.calls ?? [])].map(([id, call]) => ({ id, ...call }))),
+            ...workflowSteps(a.metadata, a.status),
+          ],
           unread: !!a.requiresAttention && a.attentionReason === "finished",
           info: {
             model: a.model,

@@ -32,7 +32,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 ## What it shows
 
 - **All**: every workspace of every connected host, under its sidebar name. A workspace with one session is that session.
-- **Inside a node**: its child sessions, or its subagents. Smaller solids around a body are its children: tetrahedra for subagents, balls for background tasks (shells, monitors).
+- **Inside a node**: its child sessions, or its subagents. Smaller solids around a body are its children: tetrahedra for subagents, diamonds for workflow steps, balls for background tasks (shells, monitors).
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
 - **Click** looks inside, or opens the session when there is nothing inside. **Open** or a click on the figure opens the current one.
 
@@ -65,6 +65,16 @@ A tap on an agent does not open its chat. A small panel drops in at the top and 
 
 A session with a started session still at work shows as waiting for it, not idle, with a dashed line to it.
 
+## Workflow steps
+
+A Claude Code workflow runs each step as its own agent, which Paseo does not report. Install the helper on the machine that runs the workflows (not needed where Orbit itself is installed, unless workflows run there too):
+
+```sh
+paseo plugin install git:gianlucapargaetzi/paseo-orbit:helper
+```
+
+Each step then shows as a diamond under its session, with a thread from each to the one started after it: orange while it runs, red if it failed, dimmed when it finished, and gone a minute after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing.
+
 ## Company hierarchy
 
 The tree comes from agent labels, so it works across hosts:
@@ -76,7 +86,7 @@ The tree comes from agent labels, so it works across hosts:
 | `orbit.parent-agent-id`, `orbit.parent-server-id` | the same, for an agent that starts workers: Paseo refuses the `paseo.*` ones from an agent |
 | `orbit.role` | `director`, `project-lead`, `issue-lead`, `engineer` |
 
-A session is an octahedron, a subagent a tetrahedron, a background task a ball; a role picks another solid. With a `director` present, the screen opens on it.
+A session is a square antiprism, a subagent a tetrahedron, a workflow step a diamond, a background task a ball; a role picks another solid. With a `director` present, the screen opens on it.
 
 Paseo does **not** set the parent labels on a worker started on another host (tested with 0.22.4), so whoever starts it passes them:
 

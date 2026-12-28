@@ -10072,3 +10072,4 @@ export {
   paintFrame,
   resolvePointerSetup
 };
+export { TIER_SOLIDS };

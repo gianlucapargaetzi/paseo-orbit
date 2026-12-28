@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readRun, readSteps } from "../helper/server/steps.ts";
+import { buildTree, chain, dropFinished, needingYou, onlyActive, seats, workflowSteps } from "../client/model.ts";
+
+const line = (o: object) => JSON.stringify(o);
+const started = (agentId: string, label: string, key = label) => line({ type: "started", key, agentId, label, phase: "P" });
+const result = (agentId: string) => line({ type: "result", agentId });
+const summary = (states: Record<string, string>) =>
+  JSON.stringify({ workflowProgress: Object.entries(states).map(([agentId, state]) => ({ type: "workflow_agent", agentId, state })) });
+const states = (journal: string[], end: string | null = null) =>
+  readRun(journal.join("\n"), end).map((s) => `${s.label}:${s.state}`);
+
+test("a step runs until it has a result", () => {
+  assert.deepEqual(states([started("1", "plan"), result("1"), started("2", "build")]), ["plan:done", "build:running"]);
+});
+
+test("the summary of an ended run marks failed steps", () => {
+  assert.deepEqual(states([started("1", "plan"), started("2", "build")], summary({ "1": "done", "2": "error" })), ["plan:done", "build:failed"]);
+});
+
+test("a retried step replaces the attempt before it", () => {
+  assert.deepEqual(states([started("1", "build"), started("2", "build")]), ["build:running"]);
+});
+
+test("a missing or unknown log gives no steps", async () => {
+  assert.deepEqual(states(["not json", line({ type: "started" }), line({ other: 1 })], "also not json"), []);
+  assert.deepEqual(await readSteps("/nonexistent"), []);
+});
+
+test("steps show under their session, which works while one runs", () => {
+  const steps = [
+    { id: "1", label: "plan", phase: "P", state: "failed" },
+    { id: "2", label: "build", phase: "P", state: "running" },
+  ];
+  const subagents = workflowSteps({ "orbit.steps": steps }, "idle");
+  const session = { id: "s", workspaceId: "w", title: "Build", status: "idle", waiting: false, parentId: null, parentHost: null, role: null, subagents };
+  const tree = buildTree([{ serverId: "a", label: "box", sessions: [session], workspaces: [{ id: "w", name: "W", status: "done" }] }], "b");
+  assert.equal(tree[0]!.state, "working");
+  assert.deepEqual(tree[0]!.children.map((c) => [c.name, c.state]), [["plan", "error"], ["build", "working"]]);
+  assert.equal(needingYou(tree).length, 0);
+  assert.deepEqual(dropFinished(tree, new Map(), 0)[0]!.children.map((c) => c.name), ["build"]);
+});
+
+test("a closed session or odd metadata shows no running step", () => {
+  assert.equal(workflowSteps({ "orbit.steps": [{ id: "1", label: "x", state: "running" }] }, "closed")[0]!.running, false);
+  assert.deepEqual(workflowSteps({ "orbit.steps": "?" }, "idle"), []);
+  assert.deepEqual(workflowSteps(null, "idle"), []);
+});
+
+test("a failure shows while the run is still going", () => {
+  assert.deepEqual(states([started("1", "build"), line({ type: "failed", agentId: "1" }), started("2", "review")]), ["build:failed", "review:running"]);
+});
+
+test("finished steps stay until their run ends, then leave a minute later", () => {
+  assert.equal(readRun(started("1", "plan"), null)[0]!.going, true);
+  assert.equal(readRun(started("1", "plan"), summary({ "1": "done" }))[0]!.going, false);
+  const tree = (going: boolean) => {
+    const subagents = workflowSteps({ "orbit.steps": [{ id: "1", label: "plan", state: "done", going }] }, "idle");
+    const session = { id: "s", workspaceId: "w", title: "Build", status: "idle", waiting: false, parentId: null, parentHost: null, role: null, subagents };
+    return buildTree([{ serverId: "a", label: "box", sessions: [session], workspaces: [{ id: "w", name: "W", status: "done" }] }], "a");
+  };
+  const seen = new Map<string, number>();
+  const left = (going: boolean, now: number) => dropFinished(tree(going), seen, now)[0]!.children.length;
+  assert.equal(left(true, 0), 1);
+  assert.equal(left(true, 600_000), 1);
+  assert.equal(left(false, 630_000), 1);
+  assert.equal(left(false, 661_000), 0);
+  const [running] = tree(true);
+  assert.equal(onlyActive([{ ...running!, state: "working" }])[0]!.children.length, 1);
+});
+
+test("the steps of one run are chained in start order", () => {
+  const steps = ["a:1", "b:1", "c:2", "d:1"].map((s) => ({ id: s[0], label: s[0], run: s.slice(2), state: "done", going: true }));
+  const children = buildTree(
+    [{ serverId: "h", label: "box", workspaces: [], sessions: [{ id: "s", workspaceId: null, title: "B", status: "idle", waiting: false, parentId: null, parentHost: null, role: null, subagents: [{ id: "x", label: "x", running: true }, ...workflowSteps({ "orbit.steps": steps }, "idle")] }] }],
+    "h",
+  )[0]!.children;
+  assert.deepEqual(chain(children).map(([from, to]) => from.name + to.name), ["ab", "bd"]);
+});
+
+test("steps sit close together, others share the rest of the ring", () => {
+  const node = (step: boolean) => ({ step }) as any;
+  assert.deepEqual(seats([node(false), node(false)], 0.5), [0, Math.PI]);
+  assert.deepEqual(seats([node(true), node(true), node(true)], 0.5), [0, 0.5, 1]);
+  const [other, first, second] = seats([node(false), node(true), node(true)], 0.5);
+  assert.equal(second! - first!, 0.5);
+  assert.equal(other, 0.5 + (Math.PI * 2 - 0.5) / 2);
+  const many = seats(Array.from({ length: 20 }, () => node(true)), 0.5);
+  assert.ok(many[19]! < Math.PI * 2);
+});

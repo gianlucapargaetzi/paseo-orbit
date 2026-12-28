@@ -7,3 +7,4 @@ export declare const CrewOrbit: any;
 export declare const DEFAULT_ORBIT: any;
 export declare const paintFrame: any;
 export declare const drawCrewmate: any;
+export declare const TIER_SOLIDS: Record<string, unknown>;
