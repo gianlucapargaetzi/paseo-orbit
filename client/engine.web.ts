@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { details } from "./hover";
-import type { Node, Pull, State } from "./model";
+import { chain, seats, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -15,7 +15,9 @@ import {
   fitBacking,
   paintFrame,
   resolvePointerSetup,
+  TIER_SOLIDS,
 } from "./vendor/scene";
+import { ANTIPRISM, DIAMOND } from "./shapes";
 
 // The plugin typechecks without the DOM library.
 declare const document: any;
@@ -63,12 +65,16 @@ const SOLID: Record<string, string> = {
   "project-lead": "high",
   director: "premium",
 };
+Object.assign(TIER_SOLIDS, { antiprism: ANTIPRISM, diamond: DIAMOND });
 /**
- * A session, or a workspace holding several, is an octahedron (or its role's solid), a subagent
- * a tetrahedron, and a background task a ball.
+ * A session, or a workspace holding several, is an antiprism (or its role's solid), a subagent
+ * a tetrahedron, a workflow step a diamond, and a background task a ball.
  */
-const tierOf = (node: Node) =>
-  node.kind === "task" ? "premium" : node.kind === "subagent" ? undefined : (SOLID[node.role ?? ""] ?? "medium");
+const tierOf = (node: Node) => {
+  if (node.kind === "task") return "premium";
+  if (node.kind === "subagent") return node.step ? "diamond" : undefined;
+  return SOLID[node.role ?? ""] ?? "antiprism";
+};
 const STATE_WORDS: Record<State, string> = {
   waiting: "needs you",
   error: "failed",
@@ -80,7 +86,11 @@ const RED = "#ff4d4f";
 const GREEN = "#4ade80";
 const RED_RGB = [255, 77, 79];
 const GREEN_RGB = [74, 222, 128];
-const MAX_MOONS = 8;
+/** A build workflow alone has nine steps, and they all stay while it runs. */
+const MAX_MOONS = 12;
+/** How far apart workflow steps sit at most, in radians: round a session, and inside it. */
+const MOON_GAP = 0.55;
+const SEAT_GAP = 0.38;
 /** Past this many bodies only the busy ones keep their name without a hover. */
 const CROWD = 12;
 
@@ -328,6 +338,28 @@ export function createEngine(
     });
   }
 
+  /**
+   * Inside a session with workflow steps everyone takes a fixed seat: the steps together over
+   * the figure, clockwise in start order, so the thread never crosses it.
+   */
+  function line(crew: any[], nodes: readonly Node[]) {
+    const ordered = [...nodes.filter((n) => !n.step), ...nodes.filter((n) => n.step)];
+    const angles = seats(ordered, SEAT_GAP);
+    const order = ordered.map((n) => n.key);
+    const span = Math.max(0, ...angles.filter((_, i) => ordered[i]!.step));
+    const rx = Math.max(90, Math.min(view.width / view.scale / 2 - 70, 270));
+    const ry = Math.max(70, Math.min(full.height / view.scale / 2 - 60, 190));
+    for (const cm of crew) {
+      const i = order.indexOf(cm.id);
+      if (i < 0) continue;
+      const angle = -Math.PI / 2 - span / 2 + angles[i]!;
+      cm.x = Math.cos(angle) * rx;
+      cm.y = Math.sin(angle) * ry;
+      cm.depth = (Math.sin(angle) + 1) / 2;
+      cm.trail = [];
+    }
+  }
+
   /** Whether a node is, or holds, a chat that is on screen. */
   function holds(node: Node, keys: Set<string>): boolean {
     return (
@@ -398,7 +430,8 @@ export function createEngine(
       const quiet = node.state === "inactive" || node.state === "idle";
       // The small view names only what is under the pointer or needs you.
       const current = holds(node, here);
-      const urgent = node.state === "waiting" || node.state === "error";
+      // A failed subagent only turns red: a name under it would run into its session's.
+      const urgent = node.state === "waiting" || (node.state === "error" && node.kind !== "subagent");
       const wanted = current || urgent || (!small && body && !(crowded && quiet));
       if (!open && !wanted) continue;
       seen.add(node.key);
@@ -455,19 +488,48 @@ export function createEngine(
     ctx.restore();
   }
 
+  /** The thread through a workflow's steps; dashes run into the one at work. */
+  function drawChain(ctx: any, nodes: readonly Node[], at: Map<string, { x: number; y: number }>, time: number) {
+    const cx = view.width / 2 / view.scale;
+    const cy = full.height / 2 / view.scale;
+    for (const [from, to] of chain(nodes)) {
+      const a = at.get(from.key);
+      const b = at.get(to.key);
+      if (!a || !b) continue;
+      const working = to.state === "working";
+      ctx.save();
+      ctx.strokeStyle = working ? "#ffa257" : "#7fdcff";
+      ctx.globalAlpha = working ? 0.85 : 0.35;
+      ctx.lineWidth = 1;
+      if (working) ctx.setLineDash([3, 4]);
+      ctx.lineDashOffset = -time / 60;
+      ctx.beginPath();
+      ctx.moveTo(cx + a.x, cy + a.y);
+      ctx.lineTo(cx + b.x, cy + b.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
-    const moons = [...node.children]
-      .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
-      .slice(0, MAX_MOONS);
+    // Workflow steps keep their start order round the ring, so the thread does not cross.
+    const steps = node.children.filter((c) => c.step).slice(-MAX_MOONS);
+    const others = node.children
+      .filter((c) => !c.step)
+      .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"));
+    const moons = [...others.slice(0, MAX_MOONS - steps.length), ...steps];
+    const angles = seats(moons, MOON_GAP);
+    const at = new Map<string, { x: number; y: number }>();
     moons.forEach((moon, i) => {
-      const angle = time / 2200 + (i / moons.length) * Math.PI * 2;
+      const angle = time / 2200 + angles[i]!;
       const x = cm.x + Math.cos(angle) * cm.size * 1.25;
       const y = cm.y + Math.sin(angle) * cm.size * 0.7;
       const depth = (Math.sin(angle) + 1) / 2;
       const size = cm.size * (small ? 0.6 : 0.5);
+      at.set(moon.key, { x, y });
       if (linked(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
       drawBody(
         (depth >= 0.5 ? near : far).getContext("2d"),
@@ -499,6 +561,7 @@ export function createEngine(
       fx.seen(moon.key, { id: moon.key, phase: "orbiting", x, y, depth, size, alpha: 1, unfold: 1, spark: 0, work: 0, spin: time / 900 + i, nudge: 0, flash: 0, flicker: 0, seed: i * 137, status: "idle", leaveMode: null, tier: tierOf(moon) });
       targets.push({ node: moon, x, y, reach: size });
     });
+    drawChain(far.getContext("2d"), steps, at, time);
   }
 
   let raf = 0;
@@ -554,6 +617,7 @@ export function createEngine(
       (node && (tintOf(node) || holds(node, here)) ? own : rest).push(cm);
     }
     if (machines.length > 1) cluster([...own, ...rest], byKey, now);
+    else if (scene.center && scene.bodies.some((b) => b.step)) line([...own, ...rest], scene.bodies);
     paintFrame(
       { canvas: near, ctx: near.getContext("2d") },
       { canvas: far, ctx: far.getContext("2d") },
@@ -581,6 +645,8 @@ export function createEngine(
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
       drawMoons(cm, node, now);
     }
+    // Looking inside a session, its steps are bodies themselves.
+    drawChain(far.getContext("2d"), scene.bodies, new Map(orbitFrame.crew.map((cm: any) => [cm.id, cm])), now);
     const middle = { x: view.width / 2 / view.scale, y: full.height / 2 / view.scale };
     if (machines.length > 1) {
       overlay.fillStyle = "#8b95ab";

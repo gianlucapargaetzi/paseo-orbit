@@ -1,7 +1,7 @@
 // Rebuilds client/vendor/scene.js from a checkout of infinitary-apps (MIT, see THIRD_PARTY_LICENSE).
 // Usage: npm run vendor -- /path/to/infinitary-apps
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { build } from "esbuild";
 
@@ -48,3 +48,5 @@ await build({
   },
   outfile: "client/vendor/scene.js",
 });
+// Upstream keeps its solids to itself; client/engine.web.ts adds ours to them.
+appendFileSync("client/vendor/scene.js", "export { TIER_SOLIDS };\n");

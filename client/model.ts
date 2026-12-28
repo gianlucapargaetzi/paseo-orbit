@@ -26,7 +26,7 @@ export type Session = {
   parentHost: string | null;
   role: string | null;
   /** `recent`: started since the last message to the session. */
-  subagents: { id: string; label: string; running: boolean; recent?: boolean }[];
+  subagents: { id: string; label: string; running: boolean; recent?: boolean; failed?: boolean; step?: boolean; going?: boolean; run?: string }[];
   /** Shells and monitors still running after the turn. */
   tasks?: { id: string; label: string }[];
   /** Paseo marks it finished and not yet looked at. */
@@ -44,6 +44,27 @@ export type Info = {
   /** Changes whenever the session does something. */
   updatedAt?: string;
 };
+/** The workflow steps the helper plugin on the session's machine wrote to its metadata. */
+export function workflowSteps(metadata: unknown, status: string): Session["subagents"] {
+  const steps = (metadata as Record<string, unknown> | null | undefined)?.["orbit.steps"];
+  if (!Array.isArray(steps)) return [];
+  return steps.flatMap((step) =>
+    typeof step?.id === "string" && typeof step.label === "string"
+      ? [
+          {
+            id: `step:${step.id}`,
+            label: step.label,
+            // A closed session runs nothing, whatever was written last.
+            running: step.state === "running" && status !== "closed",
+            failed: step.state === "failed",
+            step: true,
+            run: typeof step.run === "string" ? step.run : "",
+            going: step.going === true && status !== "closed",
+          },
+        ]
+      : [],
+  );
+}
 export type Pull = { number?: number; title: string; checks: string; state: string };
 /** `generic`: the name is only the project folder's, so a session title says more. */
 export type Workspace = { id: string; name: string; status: string; generic?: boolean; pull?: Pull };
@@ -65,6 +86,12 @@ export type Node = {
   kind: "workspace" | "session" | "subagent" | "task";
   state: State;
   role: string | null;
+  /** A subagent that is a step of a workflow. */
+  step?: boolean;
+  /** A step that is shown, finished or not, while its run goes on. */
+  going?: boolean;
+  /** The workflow run of a step. */
+  run?: string;
   /** Why it needs the user, when `state` is waiting. */
   reason?: string;
   unread?: boolean;
@@ -171,8 +198,11 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
             key: `${key}/${part.id}`,
             name: part.label,
             kind: part.kind,
-            state: part.live ? "working" : "inactive",
+            state: "failed" in part && part.failed ? "error" : part.live ? "working" : "inactive",
             role: null,
+            step: "step" in part && part.step,
+            going: "going" in part && part.going,
+            run: "run" in part ? part.run : undefined,
             host: hostName(host),
             open: { serverId: host.serverId, agentId: s.id },
             children: [],
@@ -254,6 +284,35 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
   return top;
 }
 
+/** Each step of a workflow run paired with the one started after it. `nodes` keep start order. */
+export function chain(nodes: readonly Node[]): [Node, Node][] {
+  const last = new Map<string, Node>();
+  return nodes.flatMap((node) => {
+    if (!node.step) return [];
+    const before = last.get(node.run ?? "");
+    last.set(node.run ?? "", node);
+    return before ? [[before, node] as [Node, Node]] : [];
+  });
+}
+
+/**
+ * The angle of each node on a ring, from the first step on. Workflow steps stay together, at
+ * most `gap` apart, and the others share what is left. Without steps all are spread evenly.
+ */
+export function seats(nodes: readonly Node[], gap: number): number[] {
+  const steps = nodes.filter((n) => n.step).length;
+  const others = nodes.length - steps;
+  const full = Math.PI * 2;
+  const apart = Math.min(gap, full / nodes.length);
+  const span = Math.max(0, steps - 1) * apart;
+  let step = 0;
+  let other = 0;
+  return nodes.map((n) => {
+    if (n.step) return step++ * apart;
+    return steps ? span + ++other * ((full - span) / (others + 1)) : other++ * (full / others);
+  });
+}
+
 /** The way from the top to a node, the node last; empty when it is not there. */
 export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   for (const node of nodes) {
@@ -283,7 +342,7 @@ export const LINGER_MS = 60_000;
 export function dropFinished(nodes: readonly Node[], seen: Map<string, number>, now: number): Node[] {
   return nodes.flatMap((node) => {
     if (node.kind === "subagent") {
-      if (node.state !== "inactive") seen.set(node.key, now);
+      if (node.going || (node.state !== "inactive" && node.state !== "error")) seen.set(node.key, now);
       else if (now - (seen.get(node.key) ?? -Infinity) >= LINGER_MS) return [];
     }
     return [{ ...node, children: dropFinished(node.children, seen, now) }];
@@ -305,6 +364,7 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
       (node) =>
         kept(node) ||
         node.state !== "inactive" ||
+        node.going ||
         node.unread ||
         node.children.some((child) => !kept(child)),
     );

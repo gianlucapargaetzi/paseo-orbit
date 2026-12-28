@@ -1,0 +1,1 @@
+{"id":"paseo-orbit-steps","name":"Paseo Orbit steps","description":"Tells Paseo Orbit on another machine which steps a Claude Code workflow runs here.","requirements":{"paseo":">=0.22.4"}}
