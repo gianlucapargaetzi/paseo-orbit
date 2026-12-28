@@ -1,0 +1,120 @@
+# Paseo Orbit
+
+A [Paseo](https://paseo.sh) plugin that shows your agents as an orbit: a wireframe figure in the middle, your sessions circling it, their subagents and background tasks circling them. Desktop, web and phone.
+
+![Sessions orbiting the figure, one waiting for a session it started](docs/screenshot.png)
+
+*Made-up data.*
+
+## Credit
+
+**The visualization idea is not mine.** The wireframe figure with its crew in orbit comes from [Infinitary](https://github.com/infinitary-labs/infinitary-apps) by Infinitary Labs, Inc., and this plugin reuses its drawing code (MIT, see [THIRD_PARTY_LICENSE](THIRD_PARTY_LICENSE)). What this repository adds is the Paseo side: the tree across hosts, the links between sessions, the sidebar and phone views. It is not affiliated with or endorsed by Infinitary or Paseo.
+
+## Install
+
+Needs Paseo 0.22.4 or later, on the daemon and the app.
+
+1. In Paseo, turn on **Settings > Plugins > Enable plugins**. Plugins are trusted code without a sandbox, so read what you install.
+2. On the daemon's machine:
+
+   ```sh
+   paseo plugin install git:gianlucapargaetzi/paseo-orbit
+   ```
+
+3. Open the orbit from the sidebar.
+
+Update with `paseo plugin update paseo-orbit`, remove with `paseo plugin remove paseo-orbit`.
+
+## What it reads
+
+Titles, states and usage figures of the agents on your connected hosts, the last 200 timeline entries of loaded sessions (to find subagents), and, for this host, pull request status through Paseo. To ask the local daemon it reads the listen address from `config.json` and uses `PASEO_PASSWORD` if set. It sends nothing to any other service.
+
+## What it shows
+
+- **All**: every workspace of every connected host, under its sidebar name. A workspace with one session is that session.
+- **Inside a node**: its child sessions, or its subagents. Smaller solids around a body are its children: tetrahedra for subagents, balls for background tasks (shells, monitors).
+- **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
+- **Click** looks inside, or opens the session when there is nothing inside. **Open** or a click on the figure opens the current one.
+
+Archived sessions and workspaces are left out. A finished subagent stays for a minute, then collapses and flies into its session.
+
+## Sidebar overview
+
+A small orbit sits at the bottom of the sidebar with what is active now; drag the bar above it to resize it. Green shapes have an answer you have not read yet; they turn blue once you open them. Red ones wait for your permission (blinking, with a light) or failed. A click on a waiting one goes to its chat. The chat you are in flashes slowly; on a host without the plugin, a workspace with several chat tabs flashes as a whole. Orange sessions work, a named one waits for you. A click opens it, or looks inside on the full screen. Hide it under Settings > Sidebar ("Orbit overview").
+
+## Effects and settings
+
+Settings > Plugins > paseo-orbit:
+
+- **One orbit per machine**: a cluster per host instead of one orbit.
+- **Event sparks**: a spark out when a session starts working, back when it finishes, a burst when it needs you; arrivals appear where their spark lands, departures dissolve.
+- **Activity flicker**: a soft flash when a session's activity or context changes.
+- **Pull requests**: a diamond with the number beside a workspace, coloured by its checks. This host only.
+- **Shown on hover**: model, context used, time since start, time since your last message, cost.
+
+## Phone
+
+A tap on an agent does not open its chat. A small panel drops in at the top and the orbit glides down to re-centre below it. It holds the session name (tap it for the full chat), a button for the last message, a close button and a one-line input that grows as you type. The keyboard never covers it.
+
+- A message to a running session is queued, not interrupting.
+- Permission requests and questions are answered in the panel.
+- There is no mic button, as a plugin cannot record: dictate with the keyboard's own mic key.
+- A workspace with no session shows a note with an open button.
+- Model picker and attachments are in the full chat.
+- The same happens in any narrow (compact) window. The strip Paseo leaves above the home indicator is measured and drawn over (`client/phone.ts`).
+
+A session with a started session still at work shows as waiting for it, not idle, with a dashed line to it.
+
+## Company hierarchy
+
+The tree comes from agent labels, so it works across hosts:
+
+| Label | Value |
+|---|---|
+| `paseo.parent-agent-id` | the parent's agent id |
+| `paseo.parent-server-id` | the parent's host, when it is another one |
+| `orbit.parent-agent-id`, `orbit.parent-server-id` | the same, for an agent that starts workers: Paseo refuses the `paseo.*` ones from an agent |
+| `orbit.role` | `director`, `project-lead`, `issue-lead`, `engineer` |
+
+A session is an octahedron, a subagent a tetrahedron, a background task a ball; a role picks another solid. With a `director` present, the screen opens on it.
+
+Paseo does **not** set the parent labels on a worker started on another host (tested with 0.22.4), so whoever starts it passes them:
+
+```sh
+paseo run --host <box> \
+  --label paseo.parent-agent-id="$PASEO_AGENT_ID" \
+  --label paseo.parent-server-id="$(paseo daemon status --json | jq -r .serverId)" \
+  --label orbit.role=project-lead \
+  "..."
+```
+
+## Which workers appear
+
+Any Paseo daemon that is added as a host in the app. A sandbox needs its own daemon, added once (relay pairing link), on each app that should show it. A stopped sandbox is listed as unreachable. A sandbox without a daemon does not appear.
+
+## Develop
+
+Needs Node 24.
+
+```sh
+git clone https://github.com/gianlucapargaetzi/paseo-orbit && cd paseo-orbit
+npm install
+paseo plugin install "$PWD"
+npm test && npm run typecheck
+paseo plugin reload paseo-orbit
+```
+
+`client/model.ts` builds the tree, `client/useHostData.ts` reads the hosts, `client/engine.web.ts` draws.
+`client/vendor/scene.js` is generated from [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) (MIT, `THIRD_PARTY_LICENSE`). Rebuild it with `npm run vendor -- /path/to/infinitary-apps`; the commit used is in the file's first line.
+
+## Limits
+
+- The phone app runs the same drawing inside Paseo's web frame, on the Orbit screen only (no sidebar view). `client/vendor/frame.js` is generated: run `npm run frame` after changing the drawing.
+- A question written in plain text is not told apart from other answers: it shows green.
+- Subagents of this host are asked from the daemon (no daemon password). The next two points apply to other hosts.
+- Background subagents: Paseo 0.22.4 reports them completed to plugins while they run. When a session is idle but its workspace is still running, the ones started since its last message are shown as live. This needs the workspace to hold one session.
+- Subagents are read from the last 200 timeline entries of each loaded session; a session that is not loaded shows none.
+
+## License
+
+[MIT](LICENSE). The vendored drawing code is MIT, copyright Infinitary Labs, Inc.

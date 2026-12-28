@@ -1,0 +1,101 @@
+import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PanResponder, Platform, View } from "react-native";
+import { createEngine, type Engine } from "./engine.web";
+import { clampHeight, saveHeight, savedHeight } from "./height";
+import { buildTree, dropFinished, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { useOrbitSettings } from "./settings";
+import { useHostData } from "./useHostData";
+
+/** The orbit, always in the sidebar: what is active now, under the director if there is one. */
+export function SidebarOrbit({ host, currentScreen, openScreen }: PluginSidebarItemProps) {
+  // The full screen shows the same, so the small one steps aside.
+  if (Platform.OS !== "web" || currentScreen?.screenId === "orbit") return null;
+  return <Mini screenHost={host.id} openScreen={openScreen} />;
+}
+
+function Mini({
+  screenHost,
+  openScreen,
+}: {
+  screenHost: string;
+  openScreen: PluginSidebarItemProps["openScreen"];
+}) {
+  const { hosts } = useHostData(screenHost);
+  const settings = useOrbitSettings();
+  const view = useRef<View>(null);
+  const engine = useRef<Engine | null>(null);
+  const go = useRef(openScreen);
+  go.current = openScreen;
+  const [height, setHeight] = useState(savedHeight);
+  const latest = useRef(height);
+  latest.current = height;
+  // The view sits at the bottom, so dragging its top edge up makes it taller.
+  const drag = useMemo(() => {
+    let from = 0;
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        from = latest.current;
+      },
+      onPanResponderMove: (_, gesture) => setHeight(clampHeight(from - gesture.dy)),
+      onPanResponderRelease: () => saveHeight(latest.current),
+      onPanResponderTerminationRequest: () => false,
+    });
+  }, []);
+
+  const all = useMemo(
+    () => dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()),
+    [hosts, screenHost],
+  );
+  const scene = useMemo(() => {
+    const tree = onlyActive(all, true);
+    const center = findDirector(tree);
+    const shown = center ? center.children : tree;
+    // Whatever waits for you blinks here, also when it sits deeper or outside the director.
+    const seen = new Set<string>();
+    const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
+    shown.forEach(see);
+    if (center) see(center);
+    const bodies = [...shown, ...needingYou(all).filter((node) => !seen.has(node.key))];
+    return {
+      bodies,
+      center,
+      settings,
+      busy: (center ? [center] : bodies).some((node) => node.state === "working"),
+    };
+  }, [all, settings]);
+
+  useEffect(() => {
+    const show = (params?: Record<string, string>) =>
+      go.current({
+        screenId: "orbit",
+        // `at` tells a second click on the same session from the first.
+        ...(params ? { params: { ...params, at: String(Date.now()) } } : {}),
+      });
+    engine.current = createEngine(
+      view.current,
+      {
+        onDrill: (focus) => show({ focus }),
+        onOpen: (node) => show({ open: node.key }),
+        onBackground: () => show(),
+      },
+      true,
+    );
+    return () => engine.current?.destroy();
+  }, []);
+  useEffect(() => engine.current?.set(scene), [scene]);
+
+  return (
+    <View style={{ margin: 8 }}>
+      <View
+        {...drag.panHandlers}
+        accessibilityLabel="Drag to resize the orbit"
+        style={{ height: 14, alignItems: "center", justifyContent: "center", cursor: "ns-resize" } as any}
+      >
+        <View style={{ width: 44, height: 4, borderRadius: 2, backgroundColor: "#8b93a5" }} />
+      </View>
+      <View ref={view} style={{ height, borderRadius: 10 }} />
+    </View>
+  );
+}

@@ -1,0 +1,333 @@
+// The tree the orbit shows, built from what each Paseo host reports. No React, no DOM.
+//
+//   all -> workspace (or its only session) -> child sessions (any host) and subagents
+//
+// Whatever node is in focus is the figure in the middle; its children orbit it.
+
+export const PARENT_LABEL = "paseo.parent-agent-id";
+export const PARENT_HOST_LABEL = "paseo.parent-server-id";
+/** The same for the view only: Paseo refuses its own parent labels from an agent. */
+export const LINK_LABEL = "orbit.parent-agent-id";
+export const LINK_HOST_LABEL = "orbit.parent-server-id";
+/** Set on an agent to place it in the company: director, project-lead, issue-lead, engineer. */
+export const ROLE_LABEL = "orbit.role";
+
+export type State = "waiting" | "error" | "working" | "idle" | "inactive";
+/** Most urgent first: a group shows the most urgent state inside it. */
+const URGENCY: readonly State[] = ["waiting", "error", "working", "idle", "inactive"];
+
+export type Session = {
+  id: string;
+  workspaceId: string | null;
+  title: string | null;
+  status: string;
+  waiting: boolean;
+  parentId: string | null;
+  parentHost: string | null;
+  role: string | null;
+  /** `recent`: started since the last message to the session. */
+  subagents: { id: string; label: string; running: boolean; recent?: boolean }[];
+  /** Shells and monitors still running after the turn. */
+  tasks?: { id: string; label: string }[];
+  /** Paseo marks it finished and not yet looked at. */
+  unread?: boolean;
+  info?: Info;
+};
+/** What the hover card can tell about a session. */
+export type Info = {
+  model?: string | null;
+  contextUsed?: number;
+  contextMax?: number;
+  cost?: number;
+  createdAt?: string;
+  lastUserAt?: string | null;
+  /** Changes whenever the session does something. */
+  updatedAt?: string;
+};
+export type Pull = { number?: number; title: string; checks: string; state: string };
+/** `generic`: the name is only the project folder's, so a session title says more. */
+export type Workspace = { id: string; name: string; status: string; generic?: boolean; pull?: Pull };
+export type HostData = {
+  serverId: string;
+  label: string;
+  workspaces: Workspace[];
+  sessions: Session[];
+};
+
+export type Target = { serverId: string; agentId?: string; workspaceId?: string };
+export type Node = {
+  key: string;
+  info?: Info;
+  pull?: Pull;
+  /** The name of the host it runs on, the screen's own included. */
+  machine?: string;
+  name: string;
+  kind: "workspace" | "session" | "subagent" | "task";
+  state: State;
+  role: string | null;
+  /** Why it needs the user, when `state` is waiting. */
+  reason?: string;
+  unread?: boolean;
+  /** The sessions it started that are still at work, by name. */
+  waitingFor?: string[];
+  /** The workspace a session has to itself: being there means being in that chat. */
+  place?: string;
+  /** Set when the node lives on another host than the one showing the screen. */
+  host: string | null;
+  open: Target;
+  children: Node[];
+};
+
+const keyOf = (serverId: string, id: string) => `${serverId}:${id}`;
+
+const mostUrgent = (states: State[], fallback: State): State =>
+  URGENCY.find((s) => states.includes(s)) ?? fallback;
+
+function sessionState(s: Session): State {
+  if (s.waiting) return "waiting";
+  if (s.status === "running" || s.status === "initializing") return "working";
+  if (s.status === "error") return "error";
+  return s.status === "closed" ? "inactive" : "idle";
+}
+
+function workspaceState(status: string): State {
+  if (status === "needs_input") return "waiting";
+  if (status === "failed") return "error";
+  if (status === "running") return "working";
+  return status === "done" ? "inactive" : "idle";
+}
+
+export function buildTree(hosts: readonly HostData[], screenHost: string): Node[] {
+  const sessions = new Map<string, { session: Session; host: HostData; node: Node }>();
+  const workspaceNames = new Map<string, string>();
+  const tabs = new Map<string, number>();
+  const statuses = new Map<string, string>();
+  const generic = new Set<string>();
+  for (const host of hosts) {
+    for (const w of host.workspaces) {
+      workspaceNames.set(keyOf(host.serverId, w.id), w.name);
+      statuses.set(keyOf(host.serverId, w.id), w.status);
+      if (w.generic) generic.add(keyOf(host.serverId, w.id));
+    }
+    for (const s of host.sessions) {
+      if (!s.workspaceId) continue;
+      const key = keyOf(host.serverId, s.workspaceId);
+      tabs.set(key, (tabs.get(key) ?? 0) + 1);
+    }
+  }
+  const hostName = (host: HostData) => (host.serverId === screenHost ? null : host.label);
+
+  const pulls = new Map<string, Pull>();
+  for (const host of hosts)
+    for (const w of host.workspaces) if (w.pull) pulls.set(keyOf(host.serverId, w.id), w.pull);
+
+  for (const host of hosts) {
+    for (const s of host.sessions) {
+      const workspace = s.workspaceId ? keyOf(host.serverId, s.workspaceId) : null;
+      // Paseo's sidebar lists workspaces, so a workspace's only session goes by its name.
+      const only = workspace && tabs.get(workspace) === 1;
+      const name =
+        (only && !generic.has(workspace) ? workspaceNames.get(workspace) : null) ||
+        s.title ||
+        (workspace && workspaceNames.get(workspace)) ||
+        "Untitled session";
+      const key = keyOf(host.serverId, s.id);
+      // A turn can end with work still running. Paseo then keeps the workspace "running", but
+      // the history calls background subagents completed, so the latest ones are taken as live.
+      let state = sessionState(s);
+      const background =
+        state === "idle" &&
+        ((s.tasks?.length ?? 0) > 0 ||
+          s.subagents.some((sub) => sub.running) ||
+          (only && statuses.get(workspace) === "running"));
+      if (background) state = "working";
+      const reason = s.waiting ? "waiting for your permission" : undefined;
+      sessions.set(key, {
+        session: s,
+        host,
+        node: {
+          key,
+          name,
+          kind: "session",
+          state,
+          reason,
+          unread: s.unread,
+          info: s.info,
+          pull: only ? pulls.get(workspace!) : undefined,
+          machine: host.label,
+          place: only ? workspace : undefined,
+          role: s.role,
+          host: hostName(host),
+          open: { serverId: host.serverId, agentId: s.id },
+          children: [
+            // First, so they keep a place among the moons however many subagents there are.
+            ...(s.tasks ?? []).map((task) => ({ ...task, kind: "task" as const, live: true })),
+            ...s.subagents.map((sub) => ({
+              ...sub,
+              kind: "subagent" as const,
+              live: sub.running || (background && sub.recent),
+            })),
+          ].map((part) => ({
+            key: `${key}/${part.id}`,
+            name: part.label,
+            kind: part.kind,
+            state: part.live ? "working" : "inactive",
+            role: null,
+            host: hostName(host),
+            open: { serverId: host.serverId, agentId: s.id },
+            children: [],
+          })),
+        },
+      });
+    }
+  }
+
+  // Hang child sessions under their parents, which may be on another host.
+  const parentKey = ({ session, host }: { session: Session; host: HostData }) =>
+    session.parentId ? keyOf(session.parentHost ?? host.serverId, session.parentId) : null;
+  const roots: { session: Session; host: HostData; node: Node }[] = [];
+  for (const entry of sessions.values()) {
+    const seen = new Set([entry.node.key]);
+    let up = parentKey(entry);
+    while (up && sessions.has(up) && !seen.has(up)) {
+      seen.add(up);
+      up = parentKey(sessions.get(up)!);
+    }
+    const parent = sessions.get(parentKey(entry) ?? "");
+    // A parent that is gone, or a loop of parents, leaves the session at the top.
+    if (parent && !(up && seen.has(up))) parent.node.children.unshift(entry.node);
+    else roots.push(entry);
+  }
+
+  // Whoever started a session that is still at work is waiting for it, not idle. Bottom up,
+  // so a wait carries through the levels.
+  const settle = (node: Node) => {
+    const started = node.children.filter((c) => c.kind === "session");
+    started.forEach(settle);
+    const live = started.filter((c) => c.state === "working" || c.state === "waiting");
+    if (!live.length) return;
+    node.waitingFor = live.map((c) => c.name);
+    if (node.state === "idle" || node.state === "inactive") {
+      node.state = "working";
+      node.reason = `waiting for ${node.waitingFor.join(", ")}`;
+    }
+  };
+  for (const r of roots) settle(r.node);
+
+  const top: Node[] = [];
+  for (const host of hosts) {
+    for (const w of host.workspaces) {
+      const inside = roots.filter((r) => r.host === host && r.session.workspaceId === w.id);
+      if (inside.length === 1 && tabs.get(keyOf(host.serverId, w.id)) === 1) {
+        top.push(inside[0]!.node);
+        continue;
+      }
+      // Its sessions all work for a parent elsewhere, so they are shown there.
+      if (!inside.length && tabs.has(keyOf(host.serverId, w.id))) continue;
+      const children = inside.map((r) => r.node);
+      top.push({
+        key: keyOf(host.serverId, w.id),
+        name: w.name,
+        kind: "workspace",
+        state: mostUrgent(
+          children.map((c) => c.state),
+          workspaceState(w.status),
+        ),
+        role: null,
+        unread: children.some((c) => c.unread),
+        pull: w.pull,
+        machine: host.label,
+        host: hostName(host),
+        open: { serverId: host.serverId, workspaceId: w.id },
+        children,
+      });
+    }
+  }
+  // Sessions whose workspace the host did not list.
+  const listed = new Set(
+    hosts.flatMap((h) => h.workspaces.map((w) => keyOf(h.serverId, w.id))),
+  );
+  for (const r of roots) {
+    const id = r.session.workspaceId;
+    if (!id || !listed.has(keyOf(r.host.serverId, id))) top.push(r.node);
+  }
+  return top;
+}
+
+/** The way from the top to a node, the node last; empty when it is not there. */
+export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
+  for (const node of nodes) {
+    if (node.key === key) return [node];
+    const below = pathTo(node.children, key);
+    if (below.length) return [node, ...below];
+  }
+  return [];
+}
+
+export function findDirector(nodes: readonly Node[]): Node | null {
+  for (const node of nodes) {
+    if (node.role === "director") return node;
+    const below = findDirector(node.children);
+    if (below) return below;
+  }
+  return null;
+}
+
+/** How long a subagent stays after it was last seen working. */
+export const LINGER_MS = 60_000;
+
+/**
+ * Takes finished subagents out, after a short stay. One that was never seen working goes at
+ * once: it finished before the view was opened. `seen` is kept between calls by the caller.
+ */
+export function dropFinished(nodes: readonly Node[], seen: Map<string, number>, now: number): Node[] {
+  return nodes.flatMap((node) => {
+    if (node.kind === "subagent") {
+      if (node.state !== "inactive") seen.set(node.key, now);
+      else if (now - (seen.get(node.key) ?? -Infinity) >= LINGER_MS) return [];
+    }
+    return [{ ...node, children: dropFinished(node.children, seen, now) }];
+  });
+}
+
+/** Shared by the views, so a subagent leaves both together. */
+export const seenWorking = new Map<string, number>();
+
+/**
+ * Keeps a node only when it, or something under it, is not inactive. With `subagents`,
+ * a node that stays keeps its finished subagents too.
+ */
+export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
+  const kept = (node: Node) => subagents && node.kind === "subagent";
+  return nodes
+    .map((node) => ({ ...node, children: onlyActive(node.children, subagents) }))
+    .filter(
+      (node) =>
+        kept(node) ||
+        node.state !== "inactive" ||
+        node.unread ||
+        node.children.some((child) => !kept(child)),
+    );
+}
+
+export function countStates(nodes: readonly Node[]): Record<State, number> {
+  const counts: Record<State, number> = { waiting: 0, error: 0, working: 0, idle: 0, inactive: 0 };
+  const walk = (list: readonly Node[]) => {
+    for (const node of list) {
+      if (node.kind === "session") counts[node.state] += 1;
+      walk(node.children);
+    }
+  };
+  walk(nodes);
+  return counts;
+}
+
+/** Every session that waits for the user or failed. */
+export function needingYou(nodes: readonly Node[]): Node[] {
+  return nodes.flatMap((node) => [
+    ...(node.kind === "session" && (node.state === "waiting" || node.state === "error")
+      ? [node]
+      : []),
+    ...needingYou(node.children),
+  ]);
+}

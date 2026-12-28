@@ -1,0 +1,19 @@
+{
+  "id": "paseo-orbit",
+  "name": "Paseo Orbit",
+  "description": "Your sessions, subagents and background tasks as a wireframe orbit, across every connected host.",
+  "media": [
+    "docs/screenshot.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.22.4"
+  },
+  "build": [
+    [
+      "npm",
+      "ci",
+      "--omit=dev",
+      "--ignore-scripts"
+    ]
+  ]
+}

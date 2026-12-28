@@ -1,0 +1,9 @@
+export declare const createSim: any;
+export declare const drawFrame: any;
+export declare const fitBacking: any;
+export declare const resolvePointerSetup: any;
+export declare const FirstmateMachine: any;
+export declare const CrewOrbit: any;
+export declare const DEFAULT_ORBIT: any;
+export declare const paintFrame: any;
+export declare const drawCrewmate: any;

@@ -1,0 +1,683 @@
+// The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
+// (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
+import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
+import { onScreen } from "./current";
+import { createEffects } from "./effects.web";
+import { details } from "./hover";
+import type { Node, Pull, State } from "./model";
+import {
+  CrewOrbit,
+  createSim,
+  DEFAULT_ORBIT,
+  drawCrewmate,
+  drawFrame,
+  FirstmateMachine,
+  fitBacking,
+  paintFrame,
+  resolvePointerSetup,
+} from "./vendor/scene";
+
+// The plugin typechecks without the DOM library.
+declare const document: any;
+declare const window: any;
+declare const ResizeObserver: any;
+declare const requestAnimationFrame: (cb: (now: number) => void) => number;
+declare const cancelAnimationFrame: (id: number) => void;
+
+const FIGURE_PX = 280;
+/** The design size the whole scene is scaled from. */
+const STAGE = { width: 760, height: 600 };
+/** The sidebar's small view keeps less air round the rings, so things stay legible. */
+const SMALL_STAGE = { width: 530, height: 330 };
+const SMALL_RADIUS = 200;
+/** A phone held upright: a tall stage, so shapes and names stay large enough to tap. */
+const NARROW_WIDTH = 500;
+const NARROW_STAGE = { width: 440, height: 600 };
+const NARROW_RADIUS = 170;
+/** With something over the lower part, the scene flattens to fit what is left. */
+const COVERED_HEIGHT = 400;
+const COVERED_TILT = 0.55;
+/** How quickly the scene glides to a new size, in ms. */
+const GLIDE_MS = 140;
+const COLORS = {
+  accent: [127, 220, 255],
+  hot: [255, 162, 87],
+  quiet: [148, 156, 168],
+  bg: [5, 7, 13],
+  boost: 1,
+};
+const CSS_VARS: Record<string, string> = {
+  "--wire-accent": "#7fdcff",
+  "--wire-hot": "#ffa257",
+  "--wire-dim": "#5d6884",
+  "--fg-3": "#949ca8",
+  "--bg-0": "#05070d",
+};
+
+export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number };
+export type Engine = { set(scene: Scene): void; destroy(): void };
+
+/** A role's solid, from plain to intricate. */
+const SOLID: Record<string, string> = {
+  "issue-lead": "medium",
+  "project-lead": "high",
+  director: "premium",
+};
+/**
+ * A session, or a workspace holding several, is an octahedron (or its role's solid), a subagent
+ * a tetrahedron, and a background task a ball.
+ */
+const tierOf = (node: Node) =>
+  node.kind === "task" ? "premium" : node.kind === "subagent" ? undefined : (SOLID[node.role ?? ""] ?? "medium");
+const STATE_WORDS: Record<State, string> = {
+  waiting: "needs you",
+  error: "failed",
+  working: "working",
+  idle: "idle",
+  inactive: "not active",
+};
+const RED = "#ff4d4f";
+const GREEN = "#4ade80";
+const RED_RGB = [255, 77, 79];
+const GREEN_RGB = [74, 222, 128];
+const MAX_MOONS = 8;
+/** Past this many bodies only the busy ones keep their name without a hover. */
+const CROWD = 12;
+
+export function createEngine(
+  host: any,
+  handlers: {
+    onDrill(key: string): void;
+    onOpen(node: Node): void;
+    onBackground?(): void;
+    /** A tap on a session picks it, even when only subagents hang under it. */
+    tapOpens?: boolean;
+  },
+  small = false,
+): Engine {
+  let stage = small ? SMALL_STAGE : STAGE;
+  const layer = (zIndex: number, tag = "canvas") => {
+    const element = document.createElement(tag);
+    Object.assign(element.style, { position: "absolute", zIndex: String(zIndex), pointerEvents: "none" });
+    for (const [name, value] of Object.entries(CSS_VARS)) element.style.setProperty(name, value);
+    host.appendChild(element);
+    return element;
+  };
+  const far = layer(1);
+  const figure = layer(2);
+  const near = layer(3);
+  const over = layer(4);
+  const fx = createEffects();
+  let settings = DEFAULT_SETTINGS;
+  const labels = layer(5, "div");
+  Object.assign(labels.style, { inset: "0", overflow: "hidden" });
+  Object.assign(host.style, { position: "relative", overflow: "hidden", background: "#05070d" });
+
+  const start = performance.now();
+  const machine = new FirstmateMachine(start);
+  machine.requestEmote("greet", start);
+  const orbit = new CrewOrbit(start, {
+    ...DEFAULT_ORBIT,
+    radius: small ? SMALL_RADIUS : 250,
+    glyph: DEFAULT_ORBIT.glyph * (small ? 1.6 : 1),
+  });
+  const pointerSetup = resolvePointerSetup(true);
+  let sim: any = null;
+  let scene: Scene = { bodies: [], center: null, busy: false };
+  let shown: string | null = "";
+  let hovered: string | null = null;
+  let here = new Set<string>();
+  let pointer: { clientX: number; clientY: number } | null = null;
+  /** `height` is what can be seen, below `top`, the covered part left out. */
+  let view = { width: 0, height: 0, scale: 1, top: 0 };
+  let full = { width: 0, height: 0 };
+  /** Pixels covered, negative when at the top: where they are, and where they are going. */
+  let inset = 0;
+  let insetTarget = 0;
+  /** The figure's size without anything covering it. */
+  let baseScale = 1;
+  /** Everything a pointer can land on, in scene coordinates, from the last frame. */
+  let targets: { node: Node; x: number; y: number; reach: number }[] = [];
+  const tags = new Map<string, any>();
+
+  function resize() {
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (!width || !height) return;
+    const dpr = window.devicePixelRatio || 1;
+    // Decided here: a frame has no width yet when the engine is made.
+    if (!small) {
+      const narrow = width < NARROW_WIDTH;
+      stage = narrow ? NARROW_STAGE : STAGE;
+      orbit.tuning.radius = narrow ? NARROW_RADIUS : 250;
+      orbit.tuning.glyph = DEFAULT_ORBIT.glyph * (narrow ? 1.8 : 1);
+    }
+    baseScale = Math.min(1.4, width / stage.width, height / stage.height);
+    full = { width, height };
+    for (const canvas of [far, near, over]) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      Object.assign(canvas.style, { left: "0", top: "0", width: `${width}px`, height: `${height}px` });
+    }
+    // A taller small view opens the rings towards a circle, so the height gets used.
+    if (small)
+      orbit.tuning.tilt = Math.min(1, Math.max(0.55, (height / baseScale / 2 - 45) / SMALL_RADIUS));
+    const size = Math.round(FIGURE_PX * baseScale);
+    Object.assign(figure.style, {
+      width: `${size}px`,
+      height: `${size}px`,
+      left: `${(width - size) / 2}px`,
+      top: `${(height - size) / 2}px`,
+    });
+    sim = createSim(size, figure, 0, 0);
+    place();
+  }
+
+  /** Centres the scene in what can be seen and sizes it to fit. */
+  function place() {
+    if (!full.width) return;
+    const dpr = window.devicePixelRatio || 1;
+    const covered = Math.min(Math.abs(inset), full.height * 0.75);
+    const top = inset < 0 ? covered : 0;
+    const height = full.height - covered;
+    const t = Math.min(1, covered / 200);
+    const narrow = !small && full.width < NARROW_WIDTH;
+    const stageHeight = stage.height + (Math.min(stage.height, COVERED_HEIGHT) - stage.height) * t;
+    if (!small) {
+      const tilt = narrow ? 0.9 : DEFAULT_ORBIT.tilt;
+      orbit.tuning.tilt = tilt + (Math.min(tilt, COVERED_TILT) - tilt) * t;
+    }
+    const scale = Math.min(1.4, full.width / stage.width, height / stageHeight);
+    view = { width: full.width, height, scale, top };
+    for (const canvas of [far, near, over])
+      canvas.getContext("2d").setTransform(dpr * scale, 0, 0, dpr * scale, 0, (top - covered / 2) * dpr);
+    // The figure is moved and shrunk as it is, so it does not start over.
+    figure.style.transform = `translateY(${top - covered / 2}px) scale(${scale / baseScale})`;
+  }
+
+  /** Changes whenever a session does something. */
+  const activity = (node: Node) => `${node.info?.updatedAt} ${node.info?.contextUsed} ${node.info?.cost}`;
+
+  function set(next: Scene) {
+    const t = performance.now();
+    const center = next.center?.key ?? null;
+    // A change of view places everyone at once; within a view, arrivals fly in.
+    const settled = center !== shown || scene.bodies.length === 0;
+    const wanted = new Map(next.bodies.map((b) => [b.key, b]));
+    settings = next.settings ?? DEFAULT_SETTINGS;
+    insetTarget = next.inset ?? 0;
+    for (const id of orbit.present())
+      if (!wanted.has(id)) {
+        if (!settled && settings.sparks) fx.leave(id, t);
+        orbit.discard(id);
+      }
+    // What circled a body and is gone collapses and flies into it.
+    if (!settled && settings.sparks)
+      for (const before of scene.bodies) {
+        const after = wanted.get(before.key);
+        if (!after) continue;
+        const still = new Set(after.children.map((c) => c.key));
+        for (const child of before.children)
+          if (!still.has(child.key) && !wanted.has(child.key)) fx.leave(child.key, t, before.key);
+      }
+    for (const b of next.bodies) {
+      const status = b.state === "working" ? "working" : "idle";
+      const previous = scene.bodies.find((p) => p.key === b.key);
+      // Arrivals take their seat at once and appear there when their spark lands.
+      orbit.spawn(b.key, status, t, true);
+      if (!settled && settings.sparks) {
+        if (!previous) fx.arrive(b.key, t);
+        else if (b.state === "working" && previous.state !== "working") fx.send(b.key, t);
+        else if (b.state === "waiting" && previous.state !== "waiting") fx.burst(b.key, t);
+        else if (previous.state === "working" && b.state === "idle") fx.back(b.key, t);
+      }
+      if (!settled && settings.flicker && previous && activity(b) !== activity(previous))
+        fx.flicker(b.key, t);
+      orbit.setStatus(b.key, status);
+      orbit.setTier(b.key, tierOf(b));
+      // A failed turn stutters.
+      if (b.state === "error" && previous?.state !== "error") orbit.nudge(b.key, t);
+    }
+    shown = center;
+    scene = next;
+  }
+
+  function tagFor(id: string) {
+    let tag = tags.get(id);
+    if (!tag) {
+      tag = document.createElement("div");
+      Object.assign(tag.style, {
+        position: "absolute",
+        transform: "translateX(-50%)",
+        font: "12px system-ui, sans-serif",
+        textAlign: "center",
+        whiteSpace: "nowrap",
+      });
+      labels.appendChild(tag);
+      tags.set(id, tag);
+    }
+    return tag;
+  }
+
+  function card(node: Node, open: boolean): string {
+    const short = node.name.length > 30 && !open ? `${node.name.slice(0, 29)}…` : node.name;
+    if (!open) return short;
+    const lines = [short.slice(0, 70), node.reason ?? STATE_WORDS[node.state]];
+    lines.push(...details(node, settings));
+    if (node.unread) lines.push("finished, not read yet");
+    if (node.role) lines.push(node.role);
+    if (node.host) lines.push(`on ${node.host}`);
+    for (const child of node.children.slice(0, MAX_MOONS)) lines.push(`↳ ${child.name.slice(0, 50)}`);
+    if (node.children.length > MAX_MOONS) lines.push(`↳ ${node.children.length - MAX_MOONS} more`);
+    lines.push(node.children.length ? "click to look inside" : "click to open");
+    return lines.join("\n");
+  }
+
+  const PULL_COLORS: Record<string, string> = { failure: "#ff8a8c", success: "#86efac", pending: "#d6b4ff" };
+
+  /** A small diamond beside a workspace: its pull request, coloured by its checks. */
+  function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, open: boolean) {
+    const color = PULL_COLORS[pull.checks] ?? "#c79bff";
+    const px = x + reach * 0.55 + 6;
+    const py = y - reach * 0.55;
+    const r = small ? 5 : 6;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(px, py - r);
+    ctx.lineTo(px + r, py);
+    ctx.lineTo(px, py + r);
+    ctx.lineTo(px - r, py);
+    ctx.closePath();
+    ctx.moveTo(px - r, py);
+    ctx.lineTo(px + r, py);
+    ctx.stroke();
+    if (small && !open) return;
+    ctx.fillStyle = color;
+    ctx.font = "11px system-ui";
+    ctx.textAlign = "left";
+    ctx.fillText(`#${pull.number ?? "?"}`, px + r + 3, py + 4);
+  }
+
+  let machines: string[] = [];
+  /** The middle and size of one machine's orbit, around the figure. */
+  function seat(i: number) {
+    const width = view.width / view.scale;
+    const height = view.height / view.scale;
+    const angle = (i / machines.length) * Math.PI * 2 + Math.PI;
+    return {
+      x: Math.cos(angle) * width * 0.32,
+      y: Math.sin(angle) * height * 0.3 + (machines.length > 2 ? height * 0.04 : 0),
+      rx: Math.min(width * 0.13, 110),
+      ry: Math.min(height * 0.1, 60),
+    };
+  }
+  function cluster(crew: any[], byKey: Map<string, Node>, now: number) {
+    machines.forEach((name, i) => {
+      const at = seat(i);
+      const members = crew
+        .filter((cm) => (byKey.get(cm.id)?.machine ?? "") === name)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      members.forEach((cm, k) => {
+        const angle = now / 6000 + (k / members.length) * Math.PI * 2;
+        cm.x = at.x + Math.cos(angle) * at.rx;
+        cm.y = at.y + Math.sin(angle) * at.ry;
+        cm.depth = (Math.sin(angle) + 1) / 2;
+        cm.trail = [];
+      });
+    });
+  }
+
+  /** Whether a node is, or holds, a chat that is on screen. */
+  function holds(node: Node, keys: Set<string>): boolean {
+    return (
+      keys.has(node.key) ||
+      (!!node.place && keys.has(node.place)) ||
+      node.children.some((child) => holds(child, keys))
+    );
+  }
+
+  /** What needs you is red and a finished, unread answer green, whatever else it is. */
+  function tintOf(node: Node): number[] | null {
+    if (node.state === "waiting" || node.state === "error") return RED_RGB;
+    return node.unread && node.state !== "working" ? GREEN_RGB : null;
+  }
+
+  /** A request for permission flashes; the chat you are in breathes slowly. */
+  const pulse = (node: Node, time: number) => {
+    if (node.state === "waiting") return 0.3 + 0.7 * flash(time);
+    return holds(node, here) ? 0.6 + 0.4 * Math.sin((time / 2600) * Math.PI * 2) : 1;
+  };
+
+  /** 0..1, a little over once a second. */
+  const flash = (time: number) => (Math.sin((time / 900) * Math.PI * 2) + 1) / 2;
+
+  /** A red light behind what waits for you: no outline, only glow. */
+  function drawLight(ctx: any, x: number, y: number, size: number, time: number) {
+    const cx = view.width / 2 / view.scale + x;
+    const cy = full.height / 2 / view.scale + y;
+    const radius = size * (1.3 + 0.9 * flash(time));
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    const strength = 0.05 + 0.9 * flash(time);
+    glow.addColorStop(0, `rgba(255,77,79,${strength})`);
+    glow.addColorStop(0.45, `rgba(255,77,79,${strength * 0.45})`);
+    glow.addColorStop(1, "rgba(255,77,79,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawBody(ctx: any, frame: any, node: Node, time: number) {
+    const tint = tintOf(node);
+    const waits = node.state === "waiting";
+    if (waits) drawLight(ctx, frame.x, frame.y, frame.size, time);
+    drawCrewmate(
+      ctx,
+      // Tinted shapes are drawn as brightly as working ones, so the colour reads.
+      {
+        ...frame,
+        size: frame.size * (waits ? 1.35 : 1),
+        alpha: (tint ? fx.shown(frame.id, time) : frame.alpha) * pulse(node, time),
+        ...(tint ? { status: "working", work: 1 } : {}),
+      },
+      view.width / 2 / view.scale,
+      full.height / 2 / view.scale,
+      tint ? { ...COLORS, accent: tint, hot: tint, quiet: tint } : COLORS,
+      time,
+    );
+  }
+
+  function drawLabels() {
+    const { width, height, scale, top } = view;
+    const seen = new Set<string>();
+    const crowded = scene.bodies.length > CROWD;
+    for (const { node, x, y, reach } of targets) {
+      const open = hovered === node.key;
+      const body = scene.bodies.includes(node);
+      const quiet = node.state === "inactive" || node.state === "idle";
+      // The small view names only what is under the pointer or needs you.
+      const current = holds(node, here);
+      const urgent = node.state === "waiting" || node.state === "error";
+      const wanted = current || urgent || (!small && body && !(crowded && quiet));
+      if (!open && !wanted) continue;
+      seen.add(node.key);
+      const tag = tagFor(node.key);
+      const text = small
+        ? `${node.name.length > 26 ? `${node.name.slice(0, 25)}…` : node.name}${open ? `\n${[node.reason ?? STATE_WORDS[node.state], ...details(node, settings)].join("\n")}` : ""}`
+        : card(node, open);
+      const running = node.children.filter((c) => c.kind === "subagent" && c.state === "working").length;
+      const tasks = node.children.filter((c) => c.kind === "task").length;
+      const counts = [running ? `${running} sub` : "", tasks ? `${tasks} task` : ""].filter(Boolean);
+      const counted = !open && counts.length ? `${text} · ${counts.join(" · ")}` : text;
+      // The hover card already says it, as the reason.
+      const full = !open && node.waitingFor ? `${counted}\nwaiting for ${node.waitingFor.join(", ").slice(0, 40)}` : counted;
+      if (tag.textContent !== full) tag.textContent = full;
+      Object.assign(tag.style, {
+        left: `${width / 2 + x * scale}px`,
+        top: `${top + height / 2 + (y + reach * 0.8) * scale}px`,
+        color: urgent ? RED : current ? "#ffffff" : node.unread && node.state !== "working" ? GREEN : "#c9d1e0",
+        fontWeight: urgent || current ? "600" : "400",
+        opacity: String(open ? 1 : node.state === "inactive" ? 0.45 : 0.9),
+        whiteSpace: "pre",
+        background: open ? "#10162aee" : "transparent",
+        padding: open ? "6px 10px" : "0",
+        borderRadius: "8px",
+        zIndex: open ? "2" : "1",
+        fontSize: small ? "11px" : "12px",
+      });
+      // Nothing is cut off at the edges of a small view.
+      const half = tag.offsetWidth / 2;
+      tag.style.left = `${Math.min(width - half - 2, Math.max(half + 2, width / 2 + x * scale))}px`;
+      tag.style.top = `${top + Math.min(height - tag.offsetHeight - 2, height / 2 + (y + reach * 0.8) * scale)}px`;
+    }
+    for (const [id, tag] of tags) {
+      if (seen.has(id)) continue;
+      tag.remove();
+      tags.delete(id);
+    }
+  }
+
+  /** From a session to one it waits for: dashes that run towards the one at work. */
+  function drawLink(ctx: any, fromX: number, fromY: number, toX: number, toY: number, child: Node, time: number) {
+    const cx = view.width / 2 / view.scale;
+    const cy = full.height / 2 / view.scale;
+    ctx.save();
+    ctx.strokeStyle = child.state === "waiting" ? RED : "#ffa257";
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 5]);
+    ctx.lineDashOffset = -time / 60;
+    ctx.beginPath();
+    ctx.moveTo(cx + fromX, cy + fromY);
+    ctx.lineTo(cx + toX, cy + toY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
+
+  /** A body's children circle it, drawn as the same solids, smaller. */
+  function drawMoons(cm: any, node: Node, time: number) {
+    const moons = [...node.children]
+      .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
+      .slice(0, MAX_MOONS);
+    moons.forEach((moon, i) => {
+      const angle = time / 2200 + (i / moons.length) * Math.PI * 2;
+      const x = cm.x + Math.cos(angle) * cm.size * 1.25;
+      const y = cm.y + Math.sin(angle) * cm.size * 0.7;
+      const depth = (Math.sin(angle) + 1) / 2;
+      const size = cm.size * (small ? 0.6 : 0.5);
+      if (linked(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
+      drawBody(
+        (depth >= 0.5 ? near : far).getContext("2d"),
+        {
+          id: moon.key,
+          status: moon.state === "working" ? "working" : "idle",
+          phase: "orbiting",
+          leaveMode: null,
+          x,
+          y,
+          depth,
+          size,
+          alpha: moon.state === "inactive" ? (small ? 0.6 : 0.35) : 1,
+          unfold: 1,
+          spark: 0,
+          trail: [],
+          work: moon.state === "working" ? 1 : 0,
+          spin: time / 900 + i,
+          nudge: 0,
+          flash: 0,
+          flicker: 0,
+          seed: i * 137,
+          tier: tierOf(moon),
+        },
+        moon,
+        time,
+      );
+      // Where it is, so it can leave from there.
+      fx.seen(moon.key, { id: moon.key, phase: "orbiting", x, y, depth, size, alpha: 1, unfold: 1, spark: 0, work: 0, spin: time / 900 + i, nudge: 0, flash: 0, flicker: 0, seed: i * 137, status: "idle", leaveMode: null, tier: tierOf(moon) });
+      targets.push({ node: moon, x, y, reach: size });
+    });
+  }
+
+  let raf = 0;
+  let drawnAt = 0;
+  function frame(now: number) {
+    raf = requestAnimationFrame(frame);
+    // The small view is always on screen, so it draws half as often.
+    if (!sim || (small && now - drawnAt < 32)) return;
+    const elapsed = Math.min(64, now - drawnAt);
+    drawnAt = now;
+    if (inset !== insetTarget) {
+      inset += (insetTarget - inset) * (1 - Math.exp(-elapsed / GLIDE_MS));
+      if (Math.abs(insetTarget - inset) < 0.5) inset = insetTarget;
+      place();
+    }
+    // The shifted picture leaves a strip that the painter's own clear misses.
+    for (const canvas of [far, near, over]) {
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+    machine.setInputs(
+      { listening: false, busy: scene.busy, crystalActive: false, folding: false, hidden: false },
+      now,
+    );
+    const snap = machine.update(now);
+    fitBacking(figure, sim.size);
+    drawFrame(sim, figure, now, now, snap, 0, 0, pointerSetup);
+    const orbitFrame = orbit.update(now);
+    for (const cue of orbit.takeCues()) {
+      if (cue.kind === "receive") sim.receiveAt = now;
+      else {
+        sim.sendoffAt = now;
+        sim.sendoffDir = { dx: cue.dx, dy: cue.dy };
+        sim.sendoffStrength = cue.strength;
+      }
+    }
+    const byKey = new Map(scene.bodies.map((b) => [b.key, b]));
+    here = onScreen();
+    machines =
+      settings.perMachine && !scene.center
+        ? [...new Set(scene.bodies.map((b) => b.machine ?? ""))].sort()
+        : [];
+    // Coloured or breathing bodies are painted here, one by one, instead of with the rest.
+    const own: any[] = [];
+    const rest: any[] = [];
+    for (const cm of orbitFrame.crew) {
+      const node = byKey.get(cm.id);
+      if (node?.state === "inactive") cm.alpha *= 0.35;
+      cm.alpha *= fx.shown(cm.id, now);
+      (node && (tintOf(node) || holds(node, here)) ? own : rest).push(cm);
+    }
+    if (machines.length > 1) cluster([...own, ...rest], byKey, now);
+    paintFrame(
+      { canvas: near, ctx: near.getContext("2d") },
+      { canvas: far, ctx: far.getContext("2d") },
+      { width: full.width / view.scale, height: full.height / view.scale },
+      { ...orbitFrame, crew: rest },
+      COLORS,
+      now,
+      hovered,
+      null,
+      null,
+      null,
+    );
+    for (const cm of own)
+      drawBody((cm.depth >= 0.5 ? near : far).getContext("2d"), cm, byKey.get(cm.id)!, now);
+    const overlay = over.getContext("2d");
+    targets = [];
+    for (const cm of orbitFrame.crew) {
+      const node = byKey.get(cm.id);
+      if (!node || cm.phase === "leaving") continue;
+      // After the clusters have moved it, so sparks aim where it is drawn.
+      fx.seen(cm.id, cm);
+      targets.push({ node, x: cm.x, y: cm.y, reach: cm.size });
+      // Looking inside a session, the link starts at the figure.
+      if (linked(node) && scene.center?.children.some((c) => c.key === node.key))
+        drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
+      drawMoons(cm, node, now);
+    }
+    const middle = { x: view.width / 2 / view.scale, y: full.height / 2 / view.scale };
+    if (machines.length > 1) {
+      overlay.fillStyle = "#8b95ab";
+      overlay.font = `${small ? 10 : 12}px system-ui`;
+      overlay.textAlign = "center";
+      machines.forEach((name, i) => {
+        const at = seat(i);
+        overlay.fillText(name.toUpperCase(), middle.x + at.x, middle.y + at.y - at.ry - (small ? 16 : 26));
+      });
+    }
+    // What left is still drawn while it dissolves.
+    for (const ghost of fx.ghosts(now)) drawCrewmate(overlay, ghost, middle.x, middle.y, COLORS, now);
+    fx.draw(overlay, middle, now);
+    if (settings.pullRequests)
+      for (const { node, x, y, reach } of targets)
+        if (node.pull && scene.bodies.includes(node))
+          drawPull(overlay, node.pull, middle.x + x, middle.y + y, reach, hovered === node.key);
+    // Something may drift under a resting pointer.
+    if (pointer && !hovered) hovered = hit(pointer)?.key ?? null;
+    host.style.cursor = hovered ? "pointer" : "default";
+    drawLabels();
+  }
+
+  function hit(event: { clientX: number; clientY: number }): Node | null {
+    const rect = host.getBoundingClientRect();
+    const x = (event.clientX - rect.left - view.width / 2) / view.scale;
+    const y = (event.clientY - rect.top - view.top - view.height / 2) / view.scale;
+    let best: Node | null = null;
+    let near2 = Number.POSITIVE_INFINITY;
+    for (const target of targets) {
+      const d = Math.hypot(target.x - x, target.y - y);
+      // What waits for you is easier to hit.
+      const reach = Math.max(14, target.reach) * (target.node.state === "waiting" ? 1.7 : 1);
+      if (d < reach && d < near2) {
+        best = target.node;
+        near2 = d;
+      }
+    }
+    return best;
+  }
+  // The pick holds until the pointer moves off, so a drifting body keeps its card and click.
+  const onMove = (event: any) => {
+    pointer = { clientX: event.clientX, clientY: event.clientY };
+    hovered = hit(pointer)?.key ?? null;
+    const rect = figure.getBoundingClientRect();
+    const size = rect.width || 1;
+    sim?.pointer.move(
+      (event.clientX - (rect.left + size / 2)) / size,
+      (event.clientY - (rect.top + size / 2)) / size,
+    );
+  };
+  const onLeave = () => {
+    pointer = null;
+    hovered = null;
+    sim?.pointer.leave();
+  };
+  const onClick = (event: any) => {
+    const node = targets.find((t) => t.node.key === hovered)?.node ?? hit(event);
+    hovered = null;
+    pointer = null;
+    if (node) {
+      // To accept a request you need the chat, whatever else hangs under it. The small view
+      // goes to the chat too when only subagents do.
+      const chat =
+        !!node.open.agentId &&
+        (node.state === "waiting" || ((small || handlers.tapOpens) && node.children.every((c) => c.kind === "subagent" || c.kind === "task")));
+      if (node.children.length && !chat) handlers.onDrill(node.key);
+      else handlers.onOpen(node);
+      return;
+    }
+    // A click on the figure opens what it stands for.
+    const rect = host.getBoundingClientRect();
+    const off = Math.hypot(
+      event.clientX - rect.left - view.width / 2,
+      event.clientY - rect.top - view.top - view.height / 2,
+    );
+    if (scene.center && off < (FIGURE_PX * view.scale) / 3) handlers.onOpen(scene.center);
+    else handlers.onBackground?.();
+  };
+  host.addEventListener("pointermove", onMove);
+  host.addEventListener("pointerleave", onLeave);
+  host.addEventListener("click", onClick);
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(host);
+  resize();
+  raf = requestAnimationFrame(frame);
+
+  return {
+    set,
+    destroy() {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      host.removeEventListener("pointermove", onMove);
+      host.removeEventListener("pointerleave", onLeave);
+      host.removeEventListener("click", onClick);
+      for (const element of [far, figure, near, over, labels]) element.remove();
+    },
+  };
+}

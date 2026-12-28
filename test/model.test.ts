@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { details } from "../client/hover.ts";
+import { DEFAULT_SETTINGS } from "../shared/settings.ts";
+import { buildTree, dropFinished, findDirector, type HostData, needingYou, onlyActive, pathTo, type Session } from "../client/model.ts";
+
+const session = (id: string, over: Partial<Session> = {}): Session => ({
+  id,
+  workspaceId: id,
+  title: `title ${id}`,
+  status: "idle",
+  waiting: false,
+  parentId: null,
+  parentHost: null,
+  role: null,
+  subagents: [],
+  ...over,
+});
+const host = (serverId: string, sessions: Session[], names: Record<string, string>): HostData => ({
+  serverId,
+  label: `host ${serverId}`,
+  sessions,
+  workspaces: Object.entries(names).map(([id, name]) => ({ id, name, status: "done" })),
+});
+
+test("a workspace's only session goes by the workspace name", () => {
+  const [node] = buildTree([host("a", [session("s")], { s: "Sidebar name" })], "a");
+  assert.equal(node!.name, "Sidebar name");
+  assert.equal(node!.kind, "session");
+});
+
+test("several sessions group under their workspace and keep their titles", () => {
+  const sessions = [session("1", { workspaceId: "w" }), session("2", { workspaceId: "w", status: "running" })];
+  const [node] = buildTree([host("a", sessions, { w: "Feature" })], "a");
+  assert.equal(node!.kind, "workspace");
+  assert.equal(node!.state, "working");
+  assert.deepEqual(node!.children.map((c) => c.name), ["title 1", "title 2"]);
+});
+
+test("a child on a remote host hangs under its parent", () => {
+  const boss = host("a", [session("d", { role: "director" })], { d: "Director" });
+  const box = host("b", [session("l", { parentId: "d", parentHost: "a" })], { l: "Lead" });
+  const tree = buildTree([boss, box], "a");
+  assert.equal(tree.length, 1);
+  assert.equal(tree[0]!.children[0]!.name, "Lead");
+  assert.equal(tree[0]!.children[0]!.host, "host b");
+  assert.equal(findDirector(tree)!.name, "Director");
+  assert.deepEqual(pathTo(tree, "b:l").map((n) => n.name), ["Director", "Lead"]);
+});
+
+test("a workspace without sessions is still shown", () => {
+  const [node] = buildTree([host("a", [], { w: "Quiet" })], "a");
+  assert.equal(node!.state, "inactive");
+  assert.equal(onlyActive([node!]).length, 0);
+});
+
+test("sessions naming each other as parent are not lost", () => {
+  const sessions = [session("x", { parentId: "y" }), session("y", { parentId: "x" })];
+  assert.equal(buildTree([host("a", sessions, { x: "X", y: "Y" })], "a").length, 2);
+});
+
+test("an idle session in a running workspace is working, with its latest subagents", () => {
+  const subagents = [
+    { id: "old", label: "old", running: false, recent: false },
+    { id: "new", label: "new", running: false, recent: true },
+  ];
+  const data = host("a", [session("s", { subagents })], { s: "S" });
+  data.workspaces[0]!.status = "running";
+  const [node] = buildTree([data], "a");
+  assert.equal(node!.state, "working");
+  assert.deepEqual(node!.children.map((c) => c.state), ["inactive", "working"]);
+});
+
+test("a folder-named workspace gives way to the session title", () => {
+  const data = host("a", [session("s")], { s: "project" });
+  data.workspaces[0]!.generic = true;
+  assert.equal(buildTree([data], "a")[0]!.name, "title s");
+});
+
+test("a permission prompt is listed, and a finished unread answer is kept", () => {
+  const sessions = [session("p", { waiting: true }), session("u", { status: "closed", unread: true })];
+  const tree = buildTree([host("a", sessions, { p: "Prompt", u: "Unread" })], "a");
+  assert.deepEqual(needingYou(tree).map((n) => n.name), ["Prompt"]);
+  assert.equal(onlyActive(tree).length, 2);
+});
+
+test("only a session alone in its workspace is found by the workspace", () => {
+  const alone = buildTree([host("b", [session("s", { workspaceId: "w" })], { w: "W" })], "a")[0]!;
+  assert.equal(alone.place, "b:w");
+  const two = [session("1", { workspaceId: "w" }), session("2", { workspaceId: "w" })];
+  const group = buildTree([host("b", two, { w: "W" })], "a")[0]!;
+  assert.equal(group.key, "b:w");
+  assert.deepEqual(group.children.map((c) => c.place), [undefined, undefined]);
+});
+
+test("the sidebar keeps finished subagents without keeping dead sessions for them", () => {
+  const subagents = [{ id: "a", label: "a", running: false }];
+  const tree = buildTree(
+    [host("a", [session("live", { subagents }), session("dead", { status: "closed", subagents })], { live: "L", dead: "D" })],
+    "a",
+  );
+  const shown = onlyActive(tree, true);
+  assert.deepEqual(shown.map((n) => n.name), ["L"]);
+  assert.equal(shown[0]!.children.length, 1);
+});
+
+test("a background task orbits its session, which counts as working", () => {
+  const [node] = buildTree(
+    [host("a", [session("s", { tasks: [{ id: "t", label: "Open the pull request" }] })], { s: "S" })],
+    "a",
+  );
+  assert.equal(node!.state, "working");
+  assert.deepEqual(node!.children.map((c) => [c.kind, c.state]), [["task", "working"]]);
+});
+
+test("hover lines follow the settings", () => {
+  const node = {
+    info: { model: "claude-opus-5-6", contextUsed: 250_000, contextMax: 1_000_000, createdAt: "2026-01-01T00:00:00Z" },
+  } as any;
+  const now = Date.parse("2026-01-01T02:05:00Z");
+  assert.deepEqual(details(node, DEFAULT_SETTINGS, now), ["opus-5-6", "context 250k · 25%", "started 2 h 5 min ago"]);
+  assert.deepEqual(details(node, { ...DEFAULT_SETTINGS, hoverModel: false, hoverAge: false }, now), ["context 250k · 25%"]);
+});
+
+test("a session whose started session works elsewhere is waiting for it", () => {
+  const session = (id: string, status: string, extra = {}) =>
+    ({ id, workspaceId: null, title: id, status, waiting: false, parentId: null, parentHost: null, role: null, subagents: [], ...extra });
+  const tree = buildTree(
+    [
+      { serverId: "a", label: "laptop", workspaces: [], sessions: [session("chat", "idle")] },
+      { serverId: "b", label: "box", workspaces: [], sessions: [session("Build", "running", { parentId: "chat", parentHost: "a" })] },
+    ],
+    "a",
+  );
+  assert.equal(tree[0]!.state, "working");
+  assert.equal(tree[0]!.reason, "waiting for Build");
+  assert.deepEqual(tree[0]!.waitingFor, ["Build"]);
+});
+
+test("a finished subagent stays a minute, one finished before is not shown", () => {
+  const node = (key: string, kind: any, state: any, children: any[] = []) =>
+    ({ key, name: key, kind, state, role: null, host: null, open: { serverId: "a" }, children });
+  const at = (state: string) => [node("s", "session", "idle", [node("s/run", "subagent", state), node("s/old", "subagent", "inactive")])];
+  const seen = new Map<string, number>();
+  const keys = (now: number, state: string) => dropFinished(at(state) as any, seen, now)[0]!.children.map((c) => c.key);
+  assert.deepEqual(keys(0, "working"), ["s/run"]);
+  assert.deepEqual(keys(59_000, "inactive"), ["s/run"]);
+  assert.deepEqual(keys(60_000, "inactive"), []);
+});
