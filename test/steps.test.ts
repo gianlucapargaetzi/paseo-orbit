@@ -110,7 +110,11 @@ test("the running run and then the newest survive the cap, whatever the folders 
   assert.equal(steps.length, 30);
   assert.deepEqual([...new Set(steps.map((s) => s.run))], ["wf_zz_old", "wf_aa_new", "wf_running"]);
   // A run that was cut off leaves no summary; it is over once its session closed.
-  assert.ok((await readSteps(session, new Set(["wf_running"]))).every((s) => !s.going && s.state !== "running"));
+  const cut = new Map([["wf_running", Date.now()]]);
+  assert.ok((await readSteps(session, cut)).every((s) => !s.going && s.state !== "running"));
+  const later = new Date(Date.now() + 60_000);
+  await utimes(path.join(session, "subagents", "workflows", "wf_running", "journal.jsonl"), later, later);
+  assert.ok((await readSteps(session, cut)).some((s) => s.going && s.state === "running"));
   await rm(session, { recursive: true });
 });
 

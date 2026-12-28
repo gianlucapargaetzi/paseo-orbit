@@ -57,9 +57,9 @@ const optional = (file: string) => readFile(file, "utf8").catch(() => null);
 
 /**
  * The steps of every run of one session, given its folder under `.claude/projects`, oldest run
- * first and unended ones last. `cutOff` names runs that ended without a summary.
+ * first and unended ones last. `cutOff` holds when each run that ended without a summary was cut off.
  */
-export async function readSteps(session: string, cutOff: ReadonlySet<string> = new Set()): Promise<Step[]> {
+export async function readSteps(session: string, cutOff: ReadonlyMap<string, number> = new Map()): Promise<Step[]> {
   const root = path.join(session, "subagents", "workflows");
   const names = await readdir(root).catch(() => []);
   const runs = await Promise.all(
@@ -74,7 +74,8 @@ export async function readSteps(session: string, cutOff: ReadonlySet<string> = n
       const ended = await stat(record).catch(() => null);
       const resumed = !!info && !!ended && info.mtimeMs > ended.mtimeMs + 5000;
       let steps = readRun(journal, resumed ? null : await optional(record), run);
-      if (cutOff.has(run))
+      // Written to since then, so it was resumed.
+      if ((info?.mtimeMs ?? 0) <= (cutOff.get(run) ?? -Infinity))
         steps = steps.map((s) => (s.going ? { ...s, going: false, state: s.state === "running" ? "failed" : s.state } : s));
       return { started: info?.birthtimeMs || info?.mtimeMs || 0, steps };
     }),
