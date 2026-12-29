@@ -135,6 +135,9 @@ function workspaceState(status: string): State {
   return status === "done" ? "inactive" : "idle";
 }
 
+/** A merged or closed pull request is done with: it no longer shows. */
+const openPull = (w: Workspace) => w.pull?.state === "open" || w.pull?.state === "draft";
+
 export function buildTree(hosts: readonly HostData[], screenHost: string): Node[] {
   const sessions = new Map<string, { session: Session; host: HostData; node: Node }>();
   const workspaceNames = new Map<string, string>();
@@ -160,7 +163,7 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
 
   const pulls = new Map<string, Pull>();
   for (const host of hosts)
-    for (const w of host.workspaces) if (w.pull) pulls.set(keyOf(host.serverId, w.id), w.pull);
+    for (const w of host.workspaces) if (openPull(w)) pulls.set(keyOf(host.serverId, w.id), w.pull!);
 
   for (const host of hosts) {
     for (const s of host.sessions) {
@@ -283,7 +286,7 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
         ),
         role: null,
         unread: children.some((c) => c.unread),
-        pull: w.pull,
+        pull: openPull(w) ? w.pull : undefined,
         machine: host.label,
         host: hostName(host),
         open: { serverId: host.serverId, workspaceId: w.id },

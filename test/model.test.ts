@@ -172,3 +172,11 @@ test("a long idle session is hidden until it works again", () => {
   assert.deepEqual(dropIdle(tree, 3_600_000, now).map((n) => n.name), ["Unread", "Fresh", "Working"]);
   assert.equal(dropIdle(tree, 0, now).length, 4);
 });
+
+test("only an open or draft pull request shows", () => {
+  const pull = (state: string) => {
+    const host = { serverId: "h", label: "h", sessions: [], workspaces: [{ id: "w", name: "w", status: "done", pull: { title: "t", checks: "none", state } }] };
+    return !!buildTree([host], "h")[0]!.pull;
+  };
+  assert.deepEqual(["open", "draft", "merged", "closed"].map(pull), [true, true, false, false]);
+});
