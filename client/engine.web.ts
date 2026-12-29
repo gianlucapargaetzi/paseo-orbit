@@ -425,23 +425,26 @@ export function createEngine(
 
   /** A request for permission flashes; the chat you are in breathes slowly. */
   const pulse = (node: Node, time: number) => {
-    if (node.state === "waiting") return 0.3 + 0.7 * flash(time);
+    if (node.state === "waiting") return 0.25 + 0.75 * flash(time);
     return holds(node, here) ? 0.6 + 0.4 * Math.sin((time / 2600) * Math.PI * 2) : 1;
   };
 
-  /** 0..1, a little over once a second. */
-  const flash = (time: number) => (Math.sin((time / 900) * Math.PI * 2) + 1) / 2;
+  /** 0 or 1, switching hard: on at once, off after a short tail. Under two flashes a second. */
+  const flash = (time: number) => {
+    const phase = (time % 700) / 700;
+    return phase < 0.45 ? 1 : Math.max(0, 1 - (phase - 0.45) / 0.12);
+  };
 
   /** A red light behind what waits for you: no outline, only glow. */
   function drawLight(ctx: any, x: number, y: number, size: number, time: number) {
     const cx = view.width / 2 / view.scale + x;
     const cy = full.height / 2 / view.scale + y;
-    const wide = size * (1.3 + 0.9 * flash(time));
+    const wide = size * (1.2 + 0.3 * flash(time));
     // The full screen has no fade, so there the light stays inside it.
     const radius = small ? wide : Math.min(wide, cx, cy, view.width / view.scale - cx, full.height / view.scale - cy);
     if (radius <= 0) return;
     const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-    const strength = 0.05 + 0.9 * flash(time);
+    const strength = 0.05 + 0.95 * flash(time);
     glow.addColorStop(0, `rgba(255,77,79,${strength})`);
     glow.addColorStop(0.45, `rgba(255,77,79,${strength * 0.45})`);
     glow.addColorStop(1, "rgba(255,77,79,0)");
