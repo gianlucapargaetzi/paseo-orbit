@@ -40,7 +40,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
 - **Click** looks inside, or opens the session when there is nothing inside. **Open** or a click on the figure opens the current one.
 
-Archived sessions and workspaces are left out. A finished subagent stays for a minute, then collapses and flies into its session.
+Archived sessions and workspaces are left out. A finished subagent stays for a few seconds, then collapses and flies into its session.
 
 ## Sidebar overview
 
@@ -77,7 +77,7 @@ A Claude Code workflow runs each step as its own agent, which Paseo does not rep
 paseo plugin install git:gianlucapargaetzi/paseo-orbit:helper
 ```
 
-Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a minute after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
+Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a few seconds after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
 
 ## Company hierarchy
 

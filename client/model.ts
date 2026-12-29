@@ -344,7 +344,7 @@ export function findDirector(nodes: readonly Node[]): Node | null {
 }
 
 /** How long a subagent stays after it was last seen working. */
-export const LINGER_MS = 60_000;
+export const LINGER_MS = 4_000;
 
 /**
  * Takes finished subagents out, after a short stay. One that was never seen working goes at
