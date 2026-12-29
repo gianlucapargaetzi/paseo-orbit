@@ -1,11 +1,9 @@
 // Where everything sits in the orbit, so that nothing overlaps. Pure: no canvas, no DOM.
 //
 // Every body takes a disc as wide as all that circles it, and the discs share one orbit round
-// the figure. A body with sessions under it is a lead: they circle it outside a clear ring,
-// which holds its curved title. Sessions further down circle their parent without one.
-// A session with a role title keeps that title at any depth, with or without sessions under it.
-// A workspace's several sessions have no body between them: they circle a shared empty point,
-// inside the workspace's name.
+// the figure. A body with sessions under it is a lead: they circle it. No session has its name
+// written; a workspace's several sessions have no body between them, so they circle a shared
+// empty point inside the workspace's name.
 import type { Node } from "./model";
 
 const TAU = Math.PI * 2;
@@ -37,6 +35,8 @@ export type Input = {
   now: number;
   /** Too narrow to keep a ring free for titles: they lie over what passes. */
   compact?: boolean;
+  /** Above 1 shapes are drawn larger, and may reach the edge, where the view fades them. */
+  grow?: number;
   memory?: Memory;
   /** 0..1: how far to move towards a new size in this frame. */
   ease?: number;
@@ -88,24 +88,18 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
   const local = outer ? outer + step : own;
-  const titled = lead || node.badge !== undefined;
-  const text = titleText(node.badge ?? node.name);
-  const radius = titled ? Math.max(local + 4 * u, input.textWidth(text) / TITLE_ARC) : 0;
-  const title = titled ? { text, radius } : undefined;
-  const clear = radius + input.textSize * 0.8 + 1;
-  if (!kids.length)
-    return { node, own, leaves, leafRing, runs, kids, orbit: 0, shift: 0, title, r: titled && !input.compact ? clear : local };
+  if (!kids.length) return { node, own, leaves, leafRing, runs, kids, orbit: 0, shift: 0, r: local };
 
-  const inner = titled && !input.compact ? clear : local + u;
+  const inner = local + u;
   const widest = Math.max(...kids.map((kid) => kid.r));
   // Side by side instead of all round: a chain of sessions grows by one disc a step, not two.
   if (kids.length === 1)
-    return { node, own, leaves, leafRing, runs, kids, orbit: inner + widest, shift: widest, title, r: inner + widest + u };
+    return { node, own, leaves, leafRing, runs, kids, orbit: inner + widest, shift: widest, r: inner + widest + u };
   const orbit = Math.max(
     inner + widest,
     kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
   );
-  return { node, own, leaves, leafRing, runs, kids, orbit, shift: 0, title, r: orbit + widest + 2 * u };
+  return { node, own, leaves, leafRing, runs, kids, orbit, shift: 0, r: orbit + widest + 2 * u };
 }
 
 /** Sessions of one workspace, round a point with nothing on it. */
@@ -123,12 +117,15 @@ function couple(node: Node, kids: Shape[], u: number, input: Input): Shape {
  * A family too large for its place shrinks by itself: the others keep their size.
  */
 function fit(bodies: readonly Node[], input: Input) {
-  const unit = Math.min(1.25, Math.min(input.width, input.height) / 500);
+  const grow = input.grow ?? 1;
+  const unit = Math.min(1.25, Math.min(input.width, input.height) / 500) * grow;
+  // Grown shapes stop shrinking early: the view fades what then reaches its edge.
+  const floor = grow > 1 ? 0.8 : undefined;
   const half = Math.min(input.width, input.height) / 2 - EDGE;
   const largest = (half - input.robot) / 2;
   const own = bodies.map((node) => {
     let k = 1;
-    while (k > 0.3 && measure(node, 0, unit, k, input).r > largest) k -= 0.02;
+    while (k > (floor ?? 0.3) && measure(node, 0, unit, k, input).r > largest) k -= 0.02;
     return k;
   });
   for (let most = 1; ; most -= 0.02) {
@@ -138,7 +135,7 @@ function fit(bodies: readonly Node[], input: Input) {
     const orbit = half - widest;
     const used = radii.reduce((sum, r) => sum + 2 * Math.asin(Math.min(1, (r + 4) / Math.max(1, orbit))), 0);
     // Below this nothing is legible, so discs may then touch.
-    if ((orbit - widest >= input.robot && used <= TAU) || most < 0.15) return { unit, ks };
+    if ((orbit - widest >= input.robot && used <= TAU) || most < (floor ?? 0.15)) return { unit, ks };
   }
 }
 
@@ -158,10 +155,11 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   const shapes = bodies.map((node, i) => measure(node, 0, target.unit, ks[i]!, input));
   const widest = Math.max(...shapes.map((s) => s.r));
   const room = { x: input.width / 2 - widest - EDGE, y: input.height / 2 - widest - EDGE };
-  const orbit = Math.max(1, Math.min(room.x, room.y));
+  // Grown shapes may leave no room: they then keep off the figure and run into the edge.
+  const orbit = Math.max((input.grow ?? 1) > 1 ? input.robot + 26 * target.unit : 1, Math.min(room.x, room.y));
   // Stretched along the longer side only, so no two discs come closer than on a circle.
-  const rx = Math.min(Math.max(orbit, room.x), orbit * 1.3);
-  const ry = Math.min(Math.max(orbit, room.y), orbit * 1.3);
+  const rx = Math.max(orbit, Math.min(room.x, orbit * 1.3));
+  const ry = Math.max(orbit, Math.min(room.y, orbit * 1.3));
   const wide = shapes.map((s) => 2 * Math.asin(Math.min(1, (s.r + 4) / orbit)));
   const spare = Math.max(0, TAU - wide.reduce((a, b) => a + b, 0)) / shapes.length;
 

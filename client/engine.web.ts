@@ -44,6 +44,14 @@ const STAGE = { width: 760, height: 600 };
 /** The sidebar's small view keeps less air round the rings, so things stay legible. */
 const SMALL_STAGE = { width: 530, height: 330 };
 const SMALL_RADIUS = 200;
+/** How much larger the sidebar draws its shapes. */
+const SMALL_GROW = 1.35;
+/** The sidebar's last 32 pixels dissolve on every side, so nothing is cut off hard. */
+const EDGE_FADE = ["90deg", "180deg"]
+  .map((turn) => `linear-gradient(${turn}, transparent, #000 32px, #000 calc(100% - 32px), transparent)`)
+  .join(",");
+/** A lead's shape and its steady glow. */
+const GOLD_RGB = [255, 209, 102];
 /** A phone held upright: a tall stage, so shapes and names stay large enough to tap. */
 const NARROW_WIDTH = 500;
 const NARROW_STAGE = { width: 440, height: 600 };
@@ -135,6 +143,13 @@ export function createEngine(
   const labels = layer(5, "div");
   Object.assign(labels.style, { inset: "0", overflow: "hidden" });
   Object.assign(host.style, { position: "relative", overflow: "hidden", background: small ? "transparent" : "#05070d" });
+  if (small)
+    Object.assign(host.style, {
+      maskImage: EDGE_FADE,
+      webkitMaskImage: EDGE_FADE,
+      maskComposite: "intersect",
+      webkitMaskComposite: "source-in",
+    });
 
   const start = performance.now();
   const machine = new FirstmateMachine(start);
@@ -404,7 +419,8 @@ export function createEngine(
   /** What needs you is red and a finished, unread answer green, whatever else it is. */
   function tintOf(node: Node): number[] | null {
     if (node.state === "waiting" || node.state === "error") return RED_RGB;
-    return node.unread && node.state !== "working" ? GREEN_RGB : null;
+    if (node.unread && node.state !== "working") return GREEN_RGB;
+    return node.badge ? GOLD_RGB : null;
   }
 
   /** A request for permission flashes; the chat you are in breathes slowly. */
@@ -420,8 +436,9 @@ export function createEngine(
   function drawLight(ctx: any, x: number, y: number, size: number, time: number) {
     const cx = view.width / 2 / view.scale + x;
     const cy = full.height / 2 / view.scale + y;
-    // Never past the edge, where it would be cut off.
-    const radius = Math.min(size * (1.3 + 0.9 * flash(time)), cx, cy, view.width / view.scale - cx, full.height / view.scale - cy);
+    const wide = size * (1.3 + 0.9 * flash(time));
+    // The full screen has no fade, so there the light stays inside it.
+    const radius = small ? wide : Math.min(wide, cx, cy, view.width / view.scale - cx, full.height / view.scale - cy);
     if (radius <= 0) return;
     const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
     const strength = 0.05 + 0.9 * flash(time);
@@ -434,17 +451,33 @@ export function createEngine(
     ctx.fill();
   }
 
+  function drawHalo(ctx: any, x: number, y: number, radius: number, strength: number) {
+    const cx = view.width / 2 / view.scale + x;
+    const cy = full.height / 2 / view.scale + y;
+    const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    halo.addColorStop(0, `rgba(${GOLD_RGB},${0.42 * strength})`);
+    halo.addColorStop(0.5, `rgba(${GOLD_RGB},${0.16 * strength})`);
+    halo.addColorStop(1, `rgba(${GOLD_RGB},0)`);
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   function drawBody(ctx: any, frame: any, node: Node, time: number) {
     const tint = tintOf(node);
     const waits = node.state === "waiting";
+    // A closed lead stays gold, but faint.
+    const dim = tint === GOLD_RGB && node.state === "inactive" ? 0.5 : 1;
     if (waits) drawLight(ctx, frame.x, frame.y, frame.size, time);
+    else if (tint === GOLD_RGB) drawHalo(ctx, frame.x, frame.y, frame.size * 1.25, dim);
     drawCrewmate(
       ctx,
       // Tinted shapes are drawn as brightly as working ones, so the colour reads.
       {
         ...frame,
         size: frame.size * (waits ? 1.35 : 1),
-        alpha: (tint ? fx.shown(frame.id, time) : frame.alpha) * pulse(node, time),
+        alpha: (tint ? fx.shown(frame.id, time) * dim : frame.alpha) * pulse(node, time),
         ...(tint ? { status: "working", work: 1 } : {}),
       },
       view.width / 2 / view.scale,
@@ -460,10 +493,9 @@ export function createEngine(
     for (const { node, x, y, reach } of targets) {
       const open = hovered === node.key;
       const current = holds(node, here);
-      // A failed subagent only turns red: a name under it would run into its session's.
-      const urgent = node.state === "waiting" || (node.state === "error" && node.kind !== "subagent");
-      // Every other name shows under the pointer only.
-      if (!open && !urgent) continue;
+      // Names show under the pointer only: what needs you blinks instead.
+      if (!open) continue;
+      const urgent = node.state === "waiting" || node.state === "error";
       seen.add(node.key);
       const tag = tagFor(node.key);
       const text = small
@@ -586,6 +618,7 @@ export function createEngine(
       robot: figurePx * FIGURE_REACH,
       textSize,
       compact: view.width < NARROW_WIDTH,
+      grow: small ? SMALL_GROW : 1,
       textWidth: (text) => ruler.measureText(text).width + text.length,
       now: time,
       memory,
