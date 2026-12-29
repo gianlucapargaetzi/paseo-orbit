@@ -33,6 +33,9 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 
 - **All**: every workspace of every connected host, under its sidebar name. A workspace with one session is that session.
 - **Inside a node**: its child sessions, or its subagents. Smaller solids around a body are its children: tetrahedra for subagents, diamonds for workflow steps, balls for background tasks (shells, monitors).
+- **Leads**: a session with sessions under it carries its name as a curved title; they circle it. Other names show under the pointer, or when a session needs you.
+- **Workflows**: each run has its own circle round its session. Steps appear on it one by one; when the run is over they fly back and the circle unwinds.
+- **Room**: every body gets as much of the orbit as what circles it, so shapes do not overlap; with more to show, all but the figure gets smaller. In a narrow view (sidebar, phone) a title may be crossed by what circles under it.
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
 - **Click** looks inside, or opens the session when there is nothing inside. **Open** or a click on the figure opens the current one.
 
@@ -73,7 +76,7 @@ A Claude Code workflow runs each step as its own agent, which Paseo does not rep
 paseo plugin install git:gianlucapargaetzi/paseo-orbit:helper
 ```
 
-Each step then shows as a diamond under its session, with a thread from each to the one started after it: orange while it runs, red if it failed, dimmed when it finished, and gone a minute after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
+Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a minute after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
 
 ## Company hierarchy
 

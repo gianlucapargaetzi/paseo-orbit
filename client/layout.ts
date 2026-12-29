@@ -1,0 +1,171 @@
+// Where everything sits in the orbit, so that nothing overlaps. Pure: no canvas, no DOM.
+//
+// Every body takes a disc as wide as all that circles it, and the discs share one orbit round
+// the figure. A body with sessions under it is a lead: they circle it outside a clear ring,
+// which holds its curved title. Sessions further down circle their parent without one.
+import type { Node } from "./model";
+
+const TAU = Math.PI * 2;
+/** Radii on a 500 high view. */
+const SIZE = { lead: 23, child: 15, single: 21, step: 6 };
+/** Places on a workflow's circle, and how many subagents and tasks are shown. */
+const PLACES = 12;
+const MAX_RUNS = 3;
+const TITLE_CHARS = 16;
+/** A title spans at most this many radians. */
+const TITLE_ARC = 3.4;
+
+export type Placed = { key: string; node: Node; x: number; y: number; r: number; depth: number };
+export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; steps: (Placed & { angle: number })[] };
+export type Title = { key: string; node: Node; text: string; x: number; y: number; radius: number };
+export type Link = { from: Placed; to: Placed };
+export type Layout = { spots: Map<string, Placed>; runs: Run[]; titles: Title[]; links: Link[]; k: number };
+/** What is kept between frames, so a change of size glides instead of jumping. */
+export type Memory = { k?: number; angles: Map<string, number> };
+export type Input = {
+  width: number;
+  height: number;
+  /** Radius kept free for the figure. */
+  robot: number;
+  textSize: number;
+  textWidth(text: string): number;
+  now: number;
+  /** Too narrow to keep a ring free for titles: they lie over what passes. */
+  compact?: boolean;
+  memory?: Memory;
+  /** 0..1: how far to move towards a new size in this frame. */
+  ease?: number;
+};
+
+type Shape = {
+  node: Node;
+  own: number;
+  leaves: Node[];
+  leafRing: number;
+  runs: { run: string; radius: number; steps: Node[] }[];
+  kids: Shape[];
+  orbit: number;
+  title?: { text: string; radius: number };
+  /** The disc it needs, everything that circles it included. */
+  r: number;
+};
+
+export const titleText = (name: string) =>
+  (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
+
+const isGroup = (node: Node) => node.kind === "session" || node.kind === "workspace";
+
+/** Sizes in final units for a scale of `k`; the title keeps its size whatever `k` is. */
+function measure(node: Node, depth: number, unit: number, k: number, input: Input): Shape {
+  const u = unit * k;
+  const kids = node.children.filter(isGroup).map((child) => measure(child, depth + 1, unit, k, input));
+  const lead = depth === 0 && kids.length > 0;
+  const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
+  const step = u * SIZE.step;
+  const leaves = node.children
+    .filter((c) => !isGroup(c) && !c.step)
+    .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
+    .slice(0, PLACES);
+  const grouped = new Map<string, Node[]>();
+  for (const child of node.children)
+    if (child.step) grouped.set(child.run ?? "", [...(grouped.get(child.run ?? "") ?? []), child]);
+  const leafRing = own + step + 5 * u;
+  const runs = [...grouped].slice(-MAX_RUNS).map(([run, steps], i) => ({
+    run,
+    radius: leafRing + (i + (leaves.length ? 1 : 0)) * (2 * step + 3 * u),
+    steps: steps.slice(-PLACES),
+  }));
+  const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
+  const local = outer ? outer + step : own;
+  if (!kids.length) return { node, own, leaves, leafRing, runs, kids, orbit: 0, r: local };
+
+  const text = titleText(node.name);
+  const radius = lead ? Math.max(local + 4 * u, input.textWidth(text) / TITLE_ARC) : 0;
+  const inner = lead && !input.compact ? radius + input.textSize * 0.8 + 1 : local + u;
+  const widest = Math.max(...kids.map((kid) => kid.r));
+  const orbit = Math.max(
+    inner + widest,
+    kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
+  );
+  return { node, own, leaves, leafRing, runs, kids, orbit, title: lead ? { text, radius } : undefined, r: orbit + widest + 2 * u };
+}
+
+/** The largest scale at which every disc fits on one orbit round the figure. */
+function fit(bodies: readonly Node[], input: Input) {
+  const unit = Math.min(1.25, Math.min(input.width, input.height) / 500);
+  for (let k = 1; ; k -= 0.02) {
+    const shapes = bodies.map((node) => measure(node, 0, unit, k, input));
+    const widest = Math.max(0, ...shapes.map((s) => s.r));
+    const orbit = Math.min(input.width, input.height) / 2 - widest - 4;
+    const angles = shapes.map((s) => 2 * Math.asin(Math.min(1, (s.r + 4) / Math.max(1, orbit))));
+    const used = angles.reduce((a, b) => a + b, 0);
+    // Below this nothing is legible, so discs may then touch.
+    if ((orbit - widest >= input.robot && used <= TAU) || k < 0.15) return { unit, k };
+  }
+}
+
+export function layout(bodies: readonly Node[], input: Input): Layout {
+  const out: Layout = { spots: new Map(), runs: [], titles: [], links: [], k: 1 };
+  if (!bodies.length) return out;
+  const target = fit(bodies, input);
+  const { memory, now } = input;
+  const ease = input.ease ?? 1;
+  const glide = (from: number | undefined, to: number) => (from === undefined ? to : from + (to - from) * ease);
+  const k = glide(memory?.k, target.k);
+  if (memory) memory.k = k;
+  out.k = k;
+
+  const shapes = bodies.map((node) => measure(node, 0, target.unit, k, input));
+  const widest = Math.max(...shapes.map((s) => s.r));
+  const room = { x: input.width / 2 - widest - 4, y: input.height / 2 - widest - 4 };
+  const orbit = Math.max(1, Math.min(room.x, room.y));
+  // Stretched along the longer side only, so no two discs come closer than on a circle.
+  const rx = Math.min(Math.max(orbit, room.x), orbit * 1.3);
+  const ry = Math.min(Math.max(orbit, room.y), orbit * 1.3);
+  const wide = shapes.map((s) => 2 * Math.asin(Math.min(1, (s.r + 4) / orbit)));
+  const spare = Math.max(0, TAU - wide.reduce((a, b) => a + b, 0)) / shapes.length;
+
+  const place = (node: Node, x: number, y: number, r: number, angle: number): Placed => {
+    const spot = { key: node.key, node, x, y, r, depth: (Math.sin(angle) + 1) / 2 };
+    out.spots.set(node.key, spot);
+    return spot;
+  };
+  const put = (shape: Shape, x: number, y: number, angle: number, base: number) => {
+    const spot = place(shape.node, x, y, shape.own, angle);
+    const step = target.unit * k * SIZE.step;
+    shape.leaves.forEach((leaf, i) => {
+      const a = now / 3500 + i * Math.min(0.55, TAU / shape.leaves.length);
+      place(leaf, x + Math.cos(a) * shape.leafRing, y + Math.sin(a) * shape.leafRing, step, a);
+    });
+    for (const run of shape.runs) {
+      const steps = run.steps.map((node, i) => {
+        // Fixed places, clockwise from the top, so steps appear one after another.
+        const a = -TAU / 4 + (i * TAU) / PLACES;
+        return { ...place(node, x + Math.cos(a) * run.radius, y + Math.sin(a) * run.radius, step, a), angle: a };
+      });
+      out.runs.push({ id: `${shape.node.key}|${run.run}`, run: run.run, owner: shape.node.key, x, y, radius: run.radius, steps });
+    }
+    if (shape.title) out.titles.push({ key: shape.node.key, node: shape.node, ...shape.title, x, y });
+    shape.kids.forEach((kid, i) => {
+      const a = now / 9000 + (i / shape.kids.length) * TAU + base;
+      const child = put(kid, x + Math.cos(a) * shape.orbit, y + Math.sin(a) * shape.orbit, a, base);
+      out.links.push({ from: spot, to: child });
+    });
+    return spot;
+  };
+
+  let from = 0;
+  shapes.forEach((shape, i) => {
+    const key = shape.node.key;
+    const before = memory?.angles.get(key);
+    let to = from + wide[i]! / 2;
+    // The short way round.
+    if (before !== undefined) to = before + Math.atan2(Math.sin(to - before), Math.cos(to - before));
+    const base = glide(before, to);
+    memory?.angles.set(key, base);
+    from += wide[i]! + spare;
+    const a = base + now / 16000 + 2.4;
+    put(shape, Math.cos(a) * rx, Math.sin(a) * ry, a, base);
+  });
+  return out;
+}
