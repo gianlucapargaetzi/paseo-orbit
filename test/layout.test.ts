@@ -73,3 +73,14 @@ test("a narrow view gives titles no room, so shapes stay larger", () => {
   const input = { width: 530, height: 640, robot: 60, textSize: 19, textWidth, now: 0 };
   assert.ok(layout(scene(), { ...input, compact: true }).k > layout(scene(), input).k);
 });
+
+test("a role title stays on a session without sessions under it, at any depth", () => {
+  const lead = { ...node("lead"), badge: "project lead" };
+  const boss = node("boss", [{ ...node("inner"), badge: "project lead" }]);
+  const { titles, spots } = at("full", 0, [lead, boss, node("plain")]);
+  assert.deepEqual(titles.map((t) => [t.key, t.text]).sort(), [["boss", "BOSS"], ["inner", "PROJECT LEAD"], ["lead", "PROJECT LEAD"]]);
+  for (const title of titles)
+    for (const spot of spots.values())
+      if (spot.key !== title.key && spot.key !== "boss")
+        assert.ok(Math.hypot(spot.x - title.x, spot.y - title.y) - spot.r * 0.95 >= title.radius + 12 * 0.8);
+});
