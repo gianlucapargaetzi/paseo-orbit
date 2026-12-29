@@ -37,6 +37,8 @@ export type Input = {
   compact?: boolean;
   /** Above 1 shapes are drawn larger, and may reach the edge, where the view fades them. */
   grow?: number;
+  /** Below 1 sessions are drawn smaller in the same places, which leaves what circles them more air. */
+  trim?: number;
   memory?: Memory;
   /** 0..1: how far to move towards a new size in this frame. */
   ease?: number;
@@ -174,7 +176,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     const x = cx - Math.cos(along) * shape.shift;
     const y = cy - Math.sin(along) * shape.shift;
     // Without a size of its own there is no body, only what circles the point.
-    const spot = shape.own ? place(shape.node, x, y, shape.own, angle) : null;
+    const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle) : null;
     const step = target.unit * k * SIZE.step;
     shape.leaves.forEach((leaf, i) => {
       const a = now / 3500 + i * Math.min(0.55, TAU / shape.leaves.length);

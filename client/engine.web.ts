@@ -46,6 +46,8 @@ const SMALL_STAGE = { width: 530, height: 330 };
 const SMALL_RADIUS = 200;
 /** How much larger the sidebar draws its shapes. */
 const SMALL_GROW = 1.35;
+/** Sessions alone give some of that back, so subagents, steps and tools have room round them. */
+const SMALL_TRIM = 0.85;
 /** The sidebar's last 32 pixels dissolve on every side, so nothing is cut off hard. */
 const EDGE_FADE = ["90deg", "180deg"]
   .map((turn) => `linear-gradient(${turn}, transparent, #000 32px, #000 calc(100% - 32px), transparent)`)
@@ -622,6 +624,7 @@ export function createEngine(
       textSize,
       compact: view.width < NARROW_WIDTH,
       grow: small ? SMALL_GROW : 1,
+      trim: small ? SMALL_TRIM : 1,
       textWidth: (text) => ruler.measureText(text).width + text.length,
       now: time,
       memory,
