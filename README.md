@@ -33,11 +33,11 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 
 - **All**: every workspace of every connected host, under its sidebar name. A workspace with one session is that session.
 - **Inside a node**: its child sessions, or its subagents. Smaller solids around a body are its children: tetrahedra for subagents, diamonds for workflow steps, balls for background tasks (shells, monitors).
-- **Leads**: a session with sessions under it carries its name as a curved title; they circle it. Other names show under the pointer, or when a session needs you.
+- **Leads**: a session with sessions under it has them circling it. No session has its name written: names show under the pointer, and what needs you blinks.
 - **Workflows**: each run has its own circle round its session. Steps appear on it one by one; when the run is over they fly back and the circle unwinds.
-- **Room**: every body gets as much of the orbit as what circles it, so shapes do not overlap; with more to show, all but the figure gets smaller. In a narrow view (sidebar, phone) a title may be crossed by what circles under it.
+- **Room**: every body gets as much of the orbit as what circles it, so shapes do not overlap on the full screen; a family too large for its place shrinks by itself. The sidebar draws shapes larger (sessions a little less than what circles them), so in busy scenes they may touch, and its last pixels fade out on every side.
 - **Workspaces with several sessions**: the sessions circle each other, with the workspace name curved round them and nothing in the middle.
-- **Roles**: a session labelled `orbit.role` `director` or `project-lead` keeps that title over it, also when idle.
+- **Roles**: a session labelled `orbit.role` `director` or `project-lead` is gold with a soft glow, also when idle (red and green still win).
 - **External tools**: while a session calls a connector or MCP server, a violet satellite curls out of it, with points running from the session to it, and curls back a few seconds after. Paseo's own tools and command line programs are not shown, nor are calls made by subagents or workflow steps. State is read every 2.5 seconds, so it can show that late.
 - **Idle**: a session idle for an hour (Settings, "Hide when idle for") leaves the orbit and comes back once it works again, as after your next message. Ones with an unread answer, a role title, or something running under them stay.
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
@@ -47,7 +47,7 @@ Archived sessions and workspaces are left out. A finished subagent stays for a f
 
 ## Sidebar overview
 
-A small orbit sits at the bottom of the sidebar with what is active now; drag the bar above it to resize it. Green shapes have an answer you have not read yet; they turn blue once you open them. Red ones wait for your permission (blinking, with a light) or failed. A click on a waiting one goes to its chat. The chat you are in flashes slowly; on a host without the plugin, a workspace with several chat tabs flashes as a whole. Orange sessions work, a named one waits for you. A click opens it, or looks inside on the full screen. Hide it under Settings > Sidebar ("Orbit overview").
+A small orbit sits at the bottom of the sidebar, on a night sky, with what is active now; drag the bar above it to resize it. Green shapes have an answer you have not read yet; they turn blue once you open them. Red ones wait for your permission (blinking, with a light) or failed. A click on a waiting one goes to its chat. The chat you are in flashes slowly; on a host without the plugin, a workspace with several chat tabs flashes as a whole. Orange sessions work. A click opens it, or looks inside on the full screen. Hide it under Settings > Sidebar ("Orbit overview").
 
 ## Effects and settings
 

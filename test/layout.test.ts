@@ -33,16 +33,6 @@ test("no two shapes overlap, nor the figure, at any time", () => {
     }
 });
 
-test("a lead's title stays clear of everything round it", () => {
-  for (let now = 0; now < 200_000; now += 997) {
-    const { spots, titles } = at("full", now);
-    for (const title of titles)
-      for (const spot of spots.values())
-        if (spot.key !== title.key)
-          assert.ok(Math.hypot(spot.x - title.x, spot.y - title.y) - spot.r * 0.95 >= title.radius + 12 * 0.8);
-  }
-});
-
 test("sessions circle their lead", () => {
   const angle = (now: number) => {
     const { spots } = at("full", now);
@@ -63,26 +53,9 @@ test("each workflow run has its own circle, outside plain subagents", () => {
   assert.ok(runs[0]!.radius > inner && runs[1]!.radius > runs[0]!.radius);
 });
 
-test("a ring holds twelve and a title is cut short", () => {
-  const { spots, titles } = at("full", 0, [node("a very long project name indeed", [worker("w", 30)])]);
+test("a ring holds twelve", () => {
+  const { spots } = at("full", 0, [node("project", [worker("w", 30)])]);
   assert.equal([...spots.keys()].filter((k) => k.startsWith("w/w")).length, 12);
-  assert.equal(titles[0]!.text, "A VERY LONG PRO…");
-});
-
-test("a narrow view gives titles no room, so shapes stay larger", () => {
-  const input = { width: 530, height: 640, robot: 60, textSize: 19, textWidth, now: 0 };
-  assert.ok(layout(scene(), { ...input, compact: true }).k > layout(scene(), input).k);
-});
-
-test("a role title stays on a session without sessions under it, at any depth", () => {
-  const lead = { ...node("lead"), badge: "project lead" };
-  const boss = node("boss", [{ ...node("inner"), badge: "project lead" }]);
-  const { titles, spots } = at("full", 0, [lead, boss, node("plain")]);
-  assert.deepEqual(titles.map((t) => [t.key, t.text]).sort(), [["boss", "BOSS"], ["inner", "PROJECT LEAD"], ["lead", "PROJECT LEAD"]]);
-  for (const title of titles)
-    for (const spot of spots.values())
-      if (spot.key !== title.key && spot.key !== "boss")
-        assert.ok(Math.hypot(spot.x - title.x, spot.y - title.y) - spot.r * 0.95 >= title.radius + 12 * 0.8);
 });
 
 test("a workspace's sessions circle each other with nothing between them", () => {
@@ -105,5 +78,38 @@ test("a workspace's sessions circle each other with nothing between them", () =>
 test("a workspace with one top session is just that session", () => {
   const { spots, titles } = at("full", 0, [node("ws", [node("one", [node("two")])], "workspace")]);
   assert.deepEqual([...spots.keys()], ["one", "two"]);
-  assert.deepEqual(titles.map((t) => t.key), ["one"]);
+  assert.deepEqual(titles, []);
+});
+
+test("a deep family shrinks by itself, the others keep their size", () => {
+  const deep = node("top", [node("mid", [node("low", [step("a", "run"), step("b", "run")])])]);
+  const alone = at("sidebar", 0, [node("one"), node("two")]).spots.get("one")!.r;
+  assert.equal(at("sidebar", 0, [node("one"), node("two"), deep]).spots.get("one")!.r, alone);
+});
+
+test("nothing leaves the view", () => {
+  for (const [box, { width, height }] of Object.entries(boxes))
+    for (let now = 0; now < 200_000; now += 997)
+      for (const spot of at(box as keyof typeof boxes, now).spots.values()) {
+        assert.ok(Math.abs(spot.x) + spot.r <= width / 2, `${box}: ${spot.key}`);
+        assert.ok(Math.abs(spot.y) + spot.r <= height / 2, `${box}: ${spot.key}`);
+      }
+});
+
+test("no session has its name written, only a workspace's group", () => {
+  const lead = { ...node("lead", [node("child")]), badge: "project lead" };
+  const pair = node("a very long workspace name indeed", [node("one"), node("two")], "workspace");
+  const { titles } = at("full", 0, [lead, pair]);
+  assert.deepEqual(titles.map((t) => t.text), ["A VERY LONG WOR…"]);
+});
+
+test("grown shapes are larger and keep off the figure", () => {
+  const bodies = [node("one"), node("two", [node("three")])];
+  const input = { ...boxes.sidebar, robot: 60, textSize: 12, textWidth, now: 0 };
+  const plain = layout(bodies, input);
+  const grown = layout(bodies, { ...input, grow: 1.35 });
+  for (const [key, spot] of grown.spots) {
+    assert.ok(spot.r > plain.spots.get(key)!.r, key);
+    assert.ok(Math.hypot(spot.x, spot.y) >= 60, key);
+  }
 });

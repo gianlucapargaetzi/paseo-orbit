@@ -5,6 +5,7 @@ import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
 import { buildTree, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
 import { useOrbitSettings } from "./settings";
+import { createSky } from "./sky.web";
 import { useHostData } from "./useHostData";
 
 /** The orbit, always in the sidebar: what is active now, under the director if there is one. */
@@ -24,6 +25,7 @@ function Mini({
   const { hosts } = useHostData(screenHost);
   const settings = useOrbitSettings();
   const view = useRef<View>(null);
+  const sky = useRef<View>(null);
   const engine = useRef<Engine | null>(null);
   const go = useRef(openScreen);
   go.current = openScreen;
@@ -85,9 +87,13 @@ function Mini({
     return () => engine.current?.destroy();
   }, []);
   useEffect(() => engine.current?.set(scene), [scene]);
+  useEffect(() => createSky(sky.current), []);
 
   return (
-    <View style={{ margin: 8 }}>
+    // Out to the sidebar's edges, so the sky has no border at the sides.
+    <View style={{ marginHorizontal: -8 }}>
+      {/* Starts above the view: the fade lies under the end of the list. */}
+      <View ref={sky} pointerEvents="none" style={{ position: "absolute", top: -56, bottom: -8, left: 0, right: 0 }} />
       <View
         {...drag.panHandlers}
         accessibilityLabel="Drag to resize the orbit"
@@ -95,7 +101,7 @@ function Mini({
       >
         <View style={{ width: 44, height: 4, borderRadius: 2, backgroundColor: "#8b93a5" }} />
       </View>
-      <View ref={view} style={{ height, borderRadius: 10 }} />
+      <View ref={view} style={{ height }} />
     </View>
   );
 }

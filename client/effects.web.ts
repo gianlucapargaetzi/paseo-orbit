@@ -17,7 +17,11 @@ export function createEffects() {
   const born = new Map<string, number>();
   const last = new Map<string, any>();
 
-  function glow(ctx: any, x: number, y: number, r: number, rgb: string, alpha: number) {
+  let edge = { width: Infinity, height: Infinity };
+
+  function glow(ctx: any, x: number, y: number, wide: number, rgb: string, alpha: number) {
+    // Never past the edge, where it would be cut off.
+    const r = Math.min(wide, x, y, edge.width - x, edge.height - y);
     if (alpha <= 0 || r <= 0) return;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, `rgba(${rgb},${alpha})`);
@@ -75,6 +79,7 @@ export function createEffects() {
       });
     },
     draw(ctx: any, middle: { x: number; y: number }, now: number) {
+      edge = { width: middle.x * 2, height: middle.y * 2 };
       const center = { x: middle.x, y: middle.y, size: 0 };
       const spot = (frame: any) => ({ x: middle.x + frame.x, y: middle.y + frame.y, size: frame.size });
       ctx.save();
