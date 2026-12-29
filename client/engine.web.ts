@@ -784,7 +784,10 @@ export function createEngine(
       (node && (tintOf(node) || holds(node, here)) ? own : rest).push(cm);
     }
     const plan = arrange(now, elapsed);
-    for (const cm of orbitFrame.crew) {
+    // A workspace of several sessions has no shape of its own.
+    const bare = new Set(plan ? scene.bodies.filter((b) => !plan.spots.has(b.key)).map((b) => b.key) : []);
+    const crew = orbitFrame.crew.filter((cm: any) => !bare.has(cm.id));
+    for (const cm of crew) {
       const spot = plan?.spots.get(cm.id);
       if (spot) Object.assign(cm, { x: spot.x, y: spot.y, size: spot.r * SIZE_PER_RADIUS, depth: spot.depth, trail: [] });
     }
@@ -794,7 +797,7 @@ export function createEngine(
       { canvas: near, ctx: near.getContext("2d") },
       { canvas: far, ctx: far.getContext("2d") },
       { width: full.width / view.scale, height: full.height / view.scale },
-      { ...orbitFrame, crew: rest },
+      { ...orbitFrame, crew: rest.filter((cm) => !bare.has(cm.id)) },
       COLORS,
       now,
       hovered,
@@ -802,11 +805,11 @@ export function createEngine(
       null,
       null,
     );
-    for (const cm of own)
+    for (const cm of own.filter((c) => !bare.has(c.id)))
       drawBody((cm.depth >= 0.5 ? near : far).getContext("2d"), cm, byKey.get(cm.id)!, now);
     const overlay = over.getContext("2d");
     targets = [];
-    for (const cm of orbitFrame.crew) {
+    for (const cm of crew) {
       const node = byKey.get(cm.id);
       if (!node || cm.phase === "leaving") continue;
       // After the clusters have moved it, so sparks aim where it is drawn.
@@ -840,6 +843,11 @@ export function createEngine(
       for (const { node, x, y, reach } of targets)
         if (node.pull && scene.bodies.includes(node))
           drawPull(overlay, node.pull, middle.x + x, middle.y + y, reach, hovered === node.key);
+    // Without a shape, a workspace's pull request sits beside its name.
+    if (settings.pullRequests && plan)
+      for (const { node, x, y, radius } of plan.titles)
+        if (node.pull && bare.has(node.key))
+          drawPull(overlay, node.pull, middle.x + x + radius * 0.7, middle.y + y - radius * 0.7, 0, false);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) hovered = hit(pointer)?.key ?? null;
     host.style.cursor = hovered ? "pointer" : "default";

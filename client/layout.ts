@@ -4,6 +4,8 @@
 // the figure. A body with sessions under it is a lead: they circle it outside a clear ring,
 // which holds its curved title. Sessions further down circle their parent without one.
 // A session with a role title keeps that title at any depth, with or without sessions under it.
+// A workspace's several sessions have no body between them: they circle a shared empty point,
+// inside the workspace's name.
 import type { Node } from "./model";
 
 const TAU = Math.PI * 2;
@@ -59,6 +61,10 @@ const isGroup = (node: Node) => node.kind === "session" || node.kind === "worksp
 /** Sizes in final units for a scale of `k`; the title keeps its size whatever `k` is. */
 function measure(node: Node, depth: number, unit: number, k: number, input: Input): Shape {
   const u = unit * k;
+  // A workspace is no session: what is in it stands for itself.
+  const inside = node.kind === "workspace" ? node.children.filter(isGroup) : [];
+  if (inside.length === 1) return measure(inside[0]!, depth, unit, k, input);
+  if (inside.length) return couple(node, inside.map((child) => measure(child, depth, unit, k, input)), u, input);
   const kids = node.children.filter(isGroup).map((child) => measure(child, depth + 1, unit, k, input));
   const lead = depth === 0 && kids.length > 0;
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
@@ -93,6 +99,16 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
     kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
   );
   return { node, own, leaves, leafRing, runs, kids, orbit, title, r: orbit + widest + 2 * u };
+}
+
+/** Sessions of one workspace, round a point with nothing on it. */
+function couple(node: Node, kids: Shape[], u: number, input: Input): Shape {
+  const widest = Math.max(...kids.map((kid) => kid.r));
+  const orbit = (widest + u) / Math.sin(Math.PI / kids.length);
+  const text = titleText(node.name);
+  const radius = Math.max(orbit + widest + 4 * u, input.textWidth(text) / TITLE_ARC);
+  const r = input.compact ? orbit + widest : radius + input.textSize * 0.8 + 1;
+  return { node, own: 0, leaves: [], leafRing: 0, runs: [], kids, orbit, title: { text, radius }, r };
 }
 
 /** The largest scale at which every disc fits on one orbit round the figure. */
@@ -136,7 +152,8 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     return spot;
   };
   const put = (shape: Shape, x: number, y: number, angle: number, base: number) => {
-    const spot = place(shape.node, x, y, shape.own, angle);
+    // Without a size of its own there is no body, only what circles the point.
+    const spot = shape.own ? place(shape.node, x, y, shape.own, angle) : null;
     const step = target.unit * k * SIZE.step;
     shape.leaves.forEach((leaf, i) => {
       const a = now / 3500 + i * Math.min(0.55, TAU / shape.leaves.length);
@@ -154,7 +171,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     shape.kids.forEach((kid, i) => {
       const a = now / 9000 + (i / shape.kids.length) * TAU + base;
       const child = put(kid, x + Math.cos(a) * shape.orbit, y + Math.sin(a) * shape.orbit, a, base);
-      out.links.push({ from: spot, to: child });
+      if (spot && child) out.links.push({ from: spot, to: child });
     });
     return spot;
   };

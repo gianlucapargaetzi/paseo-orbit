@@ -84,3 +84,26 @@ test("a role title stays on a session without sessions under it, at any depth", 
       if (spot.key !== title.key && spot.key !== "boss")
         assert.ok(Math.hypot(spot.x - title.x, spot.y - title.y) - spot.r * 0.95 >= title.radius + 12 * 0.8);
 });
+
+test("a workspace's sessions circle each other with nothing between them", () => {
+  const pair = node("ws", [node("one"), node("two")], "workspace");
+  for (const now of [0, 4000, 9000]) {
+    const { spots, links, titles } = at("full", now, [pair]);
+    assert.deepEqual([...spots.keys()], ["one", "two"]);
+    assert.equal(links.length, 0);
+    const [a, b] = [spots.get("one")!, spots.get("two")!];
+    const [title] = titles;
+    // Opposite each other, inside the name.
+    for (const spot of [a, b]) {
+      const out = Math.hypot(spot.x - title!.x, spot.y - title!.y);
+      assert.ok(out > spot.r && out + spot.r < title!.radius);
+    }
+    assert.ok(Math.hypot((a.x + b.x) / 2 - title!.x, (a.y + b.y) / 2 - title!.y) < 1e-6);
+  }
+});
+
+test("a workspace with one top session is just that session", () => {
+  const { spots, titles } = at("full", 0, [node("ws", [node("one", [node("two")])], "workspace")]);
+  assert.deepEqual([...spots.keys()], ["one", "two"]);
+  assert.deepEqual(titles.map((t) => t.key), ["one"]);
+});
