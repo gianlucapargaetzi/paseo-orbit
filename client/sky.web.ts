@@ -1,4 +1,4 @@
-// The sidebar's night sky: a dark blue gradient that fades into the list above it, and stars
+// The sidebar's night sky: a dark blue gradient that fades into the sidebar above and below, and stars
 // that drift and twinkle. Web only, like the view it lies behind.
 declare const document: any;
 declare const window: any;
@@ -9,9 +9,9 @@ declare const cancelAnimationFrame: (id: number) => void;
 const BACKGROUND = [
   "radial-gradient(60% 32% at 68% 38%, #3a2d7638, transparent)",
   "radial-gradient(70% 36% at 28% 66%, #16486b30, transparent)",
-  "linear-gradient(180deg, #060a1c, #0b1330 50%, #040713)",
+  "linear-gradient(180deg, #060a1c, #0b1330 50%, #0a1029)",
 ].join(",");
-const FADE = "linear-gradient(180deg, transparent, #000 36%)";
+const FADE = "linear-gradient(180deg, transparent, #000 36%, #000 calc(100% - 96px), transparent)";
 /** Pixels of sky for every star. */
 const AREA_PER_STAR = 1100;
 
