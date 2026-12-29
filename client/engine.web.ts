@@ -134,7 +134,7 @@ export function createEngine(
   let settings = DEFAULT_SETTINGS;
   const labels = layer(5, "div");
   Object.assign(labels.style, { inset: "0", overflow: "hidden" });
-  Object.assign(host.style, { position: "relative", overflow: "hidden", background: "#05070d" });
+  Object.assign(host.style, { position: "relative", overflow: "hidden", background: small ? "transparent" : "#05070d" });
 
   const start = performance.now();
   const machine = new FirstmateMachine(start);
@@ -160,7 +160,7 @@ export function createEngine(
   /** The figure's size without anything covering it. */
   let baseScale = 1;
   let figurePx = FIGURE.max;
-  const memory: Memory = { angles: new Map() };
+  const memory: Memory = { ks: new Map(), angles: new Map() };
   /** When each step and each workflow circle was first drawn in this view. */
   const born = new Map<string, number>();
   type Ring = { owner: string; radius: number; steps: { angle: number; r: number; node: Node }[] };
@@ -237,7 +237,7 @@ export function createEngine(
     // A change of view places everyone at once; within a view, arrivals fly in.
     const settled = center !== shown || scene.bodies.length === 0;
     if (center !== shown) {
-      memory.k = undefined;
+      memory.ks.clear();
       memory.angles.clear();
       born.clear();
       rings = new Map();
@@ -420,7 +420,9 @@ export function createEngine(
   function drawLight(ctx: any, x: number, y: number, size: number, time: number) {
     const cx = view.width / 2 / view.scale + x;
     const cy = full.height / 2 / view.scale + y;
-    const radius = size * (1.3 + 0.9 * flash(time));
+    // Never past the edge, where it would be cut off.
+    const radius = Math.min(size * (1.3 + 0.9 * flash(time)), cx, cy, view.width / view.scale - cx, full.height / view.scale - cy);
+    if (radius <= 0) return;
     const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
     const strength = 0.05 + 0.9 * flash(time);
     glow.addColorStop(0, `rgba(255,77,79,${strength})`);

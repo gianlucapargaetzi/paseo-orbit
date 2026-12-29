@@ -63,7 +63,8 @@ export function createSatellites() {
         const y = middle.y + anchor.y;
         const at = (back: number): [number, number] => {
           const a = now / 2600 + n * 2.4 + sat.owner.length - back + (1 - q) * 3;
-          return [x + Math.cos(a) * anchor.radius * q, y + Math.sin(a) * anchor.radius * q];
+          const inside = (value: number, half: number) => Math.max(size + 2, Math.min(half * 2 - size - 2 - (textSize ? textSize * 2 : 0), value));
+          return [inside(x + Math.cos(a) * anchor.radius * q, middle.x), inside(y + Math.sin(a) * anchor.radius * q, middle.y)];
         };
         const [sx, sy] = at(0);
         ctx.save();

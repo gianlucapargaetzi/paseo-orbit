@@ -71,7 +71,9 @@ test("a ring holds twelve and a title is cut short", () => {
 
 test("a narrow view gives titles no room, so shapes stay larger", () => {
   const input = { width: 530, height: 640, robot: 60, textSize: 19, textWidth, now: 0 };
-  assert.ok(layout(scene(), { ...input, compact: true }).k > layout(scene(), input).k);
+  const sizes = (compact: boolean) =>
+    [...layout(scene(), { ...input, compact }).spots.values()].reduce((sum, spot) => sum + spot.r, 0);
+  assert.ok(sizes(true) > sizes(false));
 });
 
 test("a role title stays on a session without sessions under it, at any depth", () => {
@@ -106,4 +108,19 @@ test("a workspace with one top session is just that session", () => {
   const { spots, titles } = at("full", 0, [node("ws", [node("one", [node("two")])], "workspace")]);
   assert.deepEqual([...spots.keys()], ["one", "two"]);
   assert.deepEqual(titles.map((t) => t.key), ["one"]);
+});
+
+test("a deep family shrinks by itself, the others keep their size", () => {
+  const deep = node("top", [node("mid", [node("low", [step("a", "run"), step("b", "run")])])]);
+  const alone = at("sidebar", 0, [node("one"), node("two")]).spots.get("one")!.r;
+  assert.equal(at("sidebar", 0, [node("one"), node("two"), deep]).spots.get("one")!.r, alone);
+});
+
+test("nothing leaves the view", () => {
+  for (const [box, { width, height }] of Object.entries(boxes))
+    for (let now = 0; now < 200_000; now += 997)
+      for (const spot of at(box as keyof typeof boxes, now).spots.values()) {
+        assert.ok(Math.abs(spot.x) + spot.r <= width / 2, `${box}: ${spot.key}`);
+        assert.ok(Math.abs(spot.y) + spot.r <= height / 2, `${box}: ${spot.key}`);
+      }
 });
