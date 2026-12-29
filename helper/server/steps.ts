@@ -53,6 +53,22 @@ export function readRun(journal: string, summary: string | null, run = ""): Step
   return [...steps.values()];
 }
 
+/** The pull requests a run's steps report as opened. */
+export function readOpened(journal: string): string[] {
+  return journal
+    .split("\n")
+    .map(json)
+    .flatMap((line) => (line?.type === "result" && /\/pull\/\d+$/.test(line.result?.url ?? "") ? [String(line.result.url)] : []));
+}
+
+/** Of every run of one session. */
+export async function readPulls(session: string): Promise<string[]> {
+  const root = path.join(session, "subagents", "workflows");
+  const names = await readdir(root).catch(() => []);
+  const journals = await Promise.all(names.map((run) => readFile(path.join(root, run, "journal.jsonl"), "utf8").catch(() => "")));
+  return [...new Set(journals.flatMap(readOpened))];
+}
+
 const optional = (file: string) => readFile(file, "utf8").catch(() => null);
 
 /**

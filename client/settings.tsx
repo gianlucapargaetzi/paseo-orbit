@@ -9,7 +9,14 @@ export function useOrbitSettings(): OrbitSettings {
   return state.status === "ready" ? state.values : DEFAULT_SETTINGS;
 }
 
-type Switch = Exclude<keyof OrbitSettings, "hideIdle">;
+type Switch = Exclude<keyof OrbitSettings, "hideIdle" | "keepMerged">;
+const KEEP_MERGED: { label: string; value: OrbitSettings["keepMerged"] }[] = [
+  { label: "2 minutes", value: "2" },
+  { label: "15 minutes", value: "15" },
+  { label: "1 hour", value: "60" },
+  { label: "4 hours", value: "240" },
+  { label: "1 day", value: "1440" },
+];
 const HIDE_IDLE: { label: string; value: OrbitSettings["hideIdle"] }[] = [
   { label: "Never", value: "0" },
   { label: "2 minutes", value: "2" },
@@ -30,7 +37,7 @@ const SECTIONS: { title: string; rows: [Switch, string, string?][] }[] = [
       ["perMachine", "One orbit per machine", "Off: everything circles in one orbit."],
       ["sparks", "Event sparks", "Work sent, finished, needs you, arrivals and departures."],
       ["flicker", "Activity flicker", "A soft flash when a session does something."],
-      ["pullRequests", "Pull requests", "A diamond beside a workspace with a pull request. This host only."],
+      ["pullRequests", "Pull requests", "A diamond for each open, merged or closed pull request in the repositories of this host's workspaces."],
     ],
   },
   {
@@ -64,6 +71,17 @@ export function OrbitSettingsScreen({ theme }: PluginSurfaceProps) {
             value={values.hideIdle}
             options={HIDE_IDLE}
             onValueChange={(hideIdle) => void state.save({ ...values, hideIdle }, state.revision)}
+          />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Pull requests">
+        <SettingsCard>
+          <SettingsSelect
+            label="Keep merged pull requests for"
+            hint="Then its diamond dissolves. Also for closed ones."
+            value={values.keepMerged}
+            options={KEEP_MERGED}
+            onValueChange={(keepMerged) => void state.save({ ...values, keepMerged }, state.revision)}
           />
         </SettingsCard>
       </SettingsSection>

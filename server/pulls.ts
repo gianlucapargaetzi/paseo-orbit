@@ -1,0 +1,102 @@
+// Asks GitHub through the `gh` command line, per repository: so a pull request shows whichever
+// machine made it, and also once its branch is left.
+import { execFile } from "node:child_process";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { RepoPull } from "../shared/pulls";
+
+const run = promisify(execFile);
+/** How old a repository's list may get before it is asked again. */
+const FRESH_MS = 30_000;
+
+type List = { at: number; value: RepoPull[]; asking?: Promise<void> };
+const lists = new Map<string, List>();
+
+const git = (directory: string, ...args: string[]) =>
+  run("git", ["-C", directory, ...args], { timeout: 10_000 }).then(
+    ({ stdout }) => stdout.trim(),
+    () => "",
+  );
+
+/** `host/owner/name` of a remote address, over SSH or HTTPS. */
+export const repoOf = (remote: string): string | null => {
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?|(?:ssh:\/\/)?git@)([^/:]+)[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(remote);
+  return match ? `${match[1]}/${match[2]}` : null;
+};
+
+/** The directory itself when it is a repository, else the ones directly under it. */
+async function repositories(directory: string) {
+  if (await git(directory, "rev-parse", "--git-dir")) return [directory];
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  const found = await Promise.all(
+    entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+      .map(async (e) => {
+        const child = path.join(directory, e.name);
+        const inside = await readdir(child).catch(() => [] as string[]);
+        return inside.includes(".git") ? child : null;
+      }),
+  );
+  return found.filter((d): d is string => d !== null);
+}
+
+export function toPull(repo: string, raw: any): RepoPull {
+  const checks: string[] = (raw.statusCheckRollup ?? []).map((c: any) => c.conclusion || c.state || "PENDING");
+  const failed = checks.some((c) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(c));
+  const pending = checks.some((c) => ["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED"].includes(c));
+  return {
+    repo,
+    number: raw.number,
+    title: raw.title,
+    state: raw.state === "OPEN" ? (raw.isDraft ? "draft" : "open") : String(raw.state).toLowerCase(),
+    checks: failed ? "failure" : pending ? "pending" : checks.length ? "success" : "none",
+    url: raw.url,
+    branch: raw.headRefName,
+    doneAt: Date.parse(raw.mergedAt ?? raw.closedAt ?? "") || undefined,
+  };
+}
+
+/** Open, or done with since `since`; the app then keeps a done one for as long as its setting says. */
+export const current = (raw: any, since: number) =>
+  raw.state === "OPEN" || Date.parse(raw.mergedAt ?? raw.closedAt ?? "") >= since;
+
+async function ask(repo: string, list: List) {
+  const fields = "number,title,state,isDraft,url,headRefName,mergedAt,closedAt,statusCheckRollup";
+  const gh = (...more: string[]) =>
+    run("gh", ["pr", "list", "-R", repo, "--json", fields, ...more], { timeout: 30_000, maxBuffer: 8 << 20 }).then(
+      ({ stdout }) => JSON.parse(stdout) as any[],
+    );
+  try {
+    const all = [...(await gh("--state", "open", "--limit", "30")), ...(await gh("--state", "closed", "--limit", "15"))];
+    const since = Date.now() - 24 * 3_600_000;
+    list.value = all.filter((raw) => current(raw, since)).map((raw) => toPull(repo, raw));
+  } catch (error) {
+    // The last good answer stays: a failed request must not look like no pull requests.
+    console.error(`pull requests of ${repo}: ${String(error).split("\n")[0]}`);
+  }
+  list.at = Date.now();
+}
+
+export async function listPulls({ directories }: { directories: string[] }) {
+  const checkouts: Record<string, { repo: string; branch: string }> = {};
+  const repos = new Set<string>();
+  for (const directory of directories)
+    for (const found of await repositories(directory)) {
+      const repo = repoOf(await git(found, "remote", "get-url", "origin"));
+      if (!repo) continue;
+      repos.add(repo);
+      if (found === directory) checkouts[directory] = { repo, branch: await git(found, "branch", "--show-current") };
+    }
+  const pulls = await Promise.all(
+    [...repos].map(async (repo) => {
+      let list = lists.get(repo);
+      if (!list) lists.set(repo, (list = { at: 0, value: [] }));
+      if (Date.now() - list.at > FRESH_MS) list.asking ??= ask(repo, list).finally(() => (list!.asking = undefined));
+      // Only the first answer is waited for; later ones arrive with a following request.
+      if (!list.at) await list.asking;
+      return list.value;
+    }),
+  );
+  return { pulls: pulls.flat(), checkouts };
+}

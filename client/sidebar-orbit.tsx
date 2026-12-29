@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { buildTree, dropDonePulls, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
 import { starsToday } from "./day";
@@ -53,7 +53,8 @@ function Mini({
     [hosts, screenHost],
   );
   const scene = useMemo(() => {
-    const tree = dropIdle(onlyActive(all, true), Number(settings.hideIdle) * 60_000, Date.now());
+    const kept = dropDonePulls(all, Number(settings.keepMerged) * 60_000, Date.now());
+    const tree = dropIdle(onlyActive(kept, true), Number(settings.hideIdle) * 60_000, Date.now());
     const center = findDirector(tree);
     const shown = center ? center.children : tree;
     // Whatever waits for you blinks here, also when it sits deeper or outside the director.
@@ -61,7 +62,9 @@ function Mini({
     const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
     shown.forEach(see);
     if (center) see(center);
-    const bodies = [...shown, ...needingYou(all).filter((node) => !seen.has(node.key))];
+    // Under a director, pull requests without a session of their own stay in sight.
+    const loose = center ? tree.filter((node) => node.kind === "pull") : [];
+    const bodies = [...shown, ...loose, ...needingYou(all).filter((node) => !seen.has(node.key))];
     return {
       bodies,
       center,

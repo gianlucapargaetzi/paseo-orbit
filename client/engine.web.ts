@@ -1,6 +1,8 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
+import { createSky } from "./sky.web";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
+import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites } from "./satellites.web";
@@ -82,7 +84,7 @@ const CSS_VARS: Record<string, string> = {
   "--bg-0": "#05070d",
 };
 
-export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number };
+export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number };
 export type Engine = { set(scene: Scene): void; destroy(): void };
 
 /** A role's solid, from plain to intricate. */
@@ -120,6 +122,22 @@ const MAX_MOONS = 12;
 const MOON_GAP = 0.55;
 const SEAT_GAP = 0.38;
 
+/** Kept across views, so a merge seen while the sidebar was hidden still bursts. */
+const pullStates = new Map<string, string>();
+const merges = new Map<string, number>();
+const BURST_MS = 1800;
+/** How long a merged or closed diamond takes to dissolve when its time is up. */
+const FADE_MS = 1600;
+/** What a loose pull request takes up, number included, and how fast it swirls, in pixels. */
+const LOOSE_REACH = 24;
+const LOOSE_SPEED = 48;
+/** Its diamond sits this far left of the middle of diamond and number. */
+const LOOSE_OFFSET = 16;
+/** Where they were, kept across views so they do not start over. */
+const motes = new Map<string, Mote>();
+const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
+const CHECK_COLORS: Record<string, string> = { success: "#3fb950", failure: "#f85149", pending: "#d29922" };
+
 export function createEngine(
   host: any,
   handlers: {
@@ -132,6 +150,8 @@ export function createEngine(
   small = false,
 ): Engine {
   let stage = small ? SMALL_STAGE : STAGE;
+  // The sidebar lays its own sky, which reaches beyond this view.
+  const sky = small ? null : createSky(host, false);
   const layer = (zIndex: number, tag = "canvas") => {
     const element = document.createElement(tag);
     Object.assign(element.style, { position: "absolute", zIndex: String(zIndex), pointerEvents: "none" });
@@ -148,7 +168,7 @@ export function createEngine(
   let settings = DEFAULT_SETTINGS;
   const labels = layer(5, "div");
   Object.assign(labels.style, { inset: "0", overflow: "hidden" });
-  Object.assign(host.style, { position: "relative", overflow: "hidden", background: small ? "transparent" : "#05070d" });
+  Object.assign(host.style, { position: "relative", overflow: "hidden", background: small ? "transparent" : "#060a1c" });
   if (small)
     Object.assign(host.style, {
       maskImage: EDGE_FADE,
@@ -254,7 +274,13 @@ export function createEngine(
   /** Changes whenever a session does something. */
   const activity = (node: Node) => `${node.info?.updatedAt} ${node.info?.contextUsed} ${node.info?.cost}`;
 
-  function set(next: Scene) {
+  /** Pull requests with no session: they are no bodies of the orbit. */
+  let loose: Node[] = [];
+
+  function set(given: Scene) {
+    sky?.earned(given.stars ?? 0);
+    loose = given.bodies.filter((b) => b.kind === "pull");
+    const next = { ...given, bodies: given.bodies.filter((b) => b.kind !== "pull") };
     const t = performance.now();
     const center = next.center?.key ?? null;
     // A change of view places everyone at once; within a view, arrivals fly in.
@@ -338,30 +364,105 @@ export function createEngine(
     return lines.join("\n");
   }
 
-  const PULL_COLORS: Record<string, string> = { failure: "#ff8a8c", success: "#86efac", pending: "#d6b4ff" };
-
-  /** A small diamond beside a workspace: its pull request, coloured by its checks. */
-  function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, open: boolean) {
-    const color = PULL_COLORS[pull.checks] ?? "#c79bff";
-    const px = x + reach * 0.55 + 6;
+  /** Paseo's own colours: open green, merged purple, closed red. A draft shows as open there too. */
+  const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
+  const CHECK_COLORS: Record<string, string> = { success: "#3fb950", failure: "#f85149", pending: "#d29922" };
+  /** A diamond beside whoever's branch it is: the colour is its state, the dot its checks. */
+  function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number) {
+    const key = pull.url ?? String(pull.number);
+    const color = PULL_COLORS[pull.state] ?? "#3fb950";
+    const px = x + reach * 0.55 + 8;
     const py = y - reach * 0.55;
-    const r = small ? 5 : 6;
+    const r = 7 / view.scale;
+    if (pull.state === "merged" && pullStates.get(key) && pullStates.get(key) !== "merged") merges.set(key, time);
+    pullStates.set(key, pull.state);
+    ctx.save();
+    const k = (time - (merges.get(key) ?? -Infinity)) / BURST_MS;
+    let grow = 1;
+    if (k < 1) {
+      const out = 1 - (1 - k) ** 3;
+      const flash = ctx.createRadialGradient(px, py, 0, px, py, 20 + out * 90);
+      flash.addColorStop(0, `rgba(214,180,255,${0.95 * (1 - k)})`);
+      flash.addColorStop(1, "rgba(163,113,247,0)");
+      ctx.fillStyle = flash;
+      ctx.beginPath();
+      ctx.arc(px, py, 20 + out * 90, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${1 - k})`;
+      for (let i = 0; i < 18; i++) {
+        const far = 8 + out * (50 + (i % 3) * 18);
+        ctx.beginPath();
+        ctx.arc(px + Math.cos((i / 18) * Math.PI * 2) * far, py + Math.sin((i / 18) * Math.PI * 2) * far, 2.2 * (1 - k) + 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      grow = 1 + 0.8 * (1 - k);
+    }
+    const size = r * grow;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1.3;
+    ctx.fillStyle = color + "55";
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(px, py - r);
-    ctx.lineTo(px + r, py);
-    ctx.lineTo(px, py + r);
-    ctx.lineTo(px - r, py);
+    ctx.moveTo(px, py - size);
+    ctx.lineTo(px + size, py);
+    ctx.lineTo(px, py + size);
+    ctx.lineTo(px - size, py);
     ctx.closePath();
-    ctx.moveTo(px - r, py);
-    ctx.lineTo(px + r, py);
+    ctx.fill();
     ctx.stroke();
-    if (small && !open) return;
     ctx.fillStyle = color;
-    ctx.font = "11px system-ui";
+    ctx.font = `600 ${11 / view.scale}px system-ui`;
     ctx.textAlign = "left";
-    ctx.fillText(`#${pull.number ?? "?"}`, px + r + 3, py + 4);
+    const label = `#${pull.number ?? "?"}`;
+    ctx.fillText(label, px + size + 3, py + 4);
+    // Checks matter until it is merged or closed.
+    const check = pull.state === "open" || pull.state === "draft" ? CHECK_COLORS[pull.checks] : undefined;
+    if (check) {
+      ctx.fillStyle = check;
+      ctx.beginPath();
+      ctx.arc(px + size + 8 + ctx.measureText(label).width, py, 3.2 / view.scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** The merged and closed diamonds drawn last, and those on their way out. */
+  let shownDone = new Map<string, { x: number; y: number; color: string }>();
+  let leaving: { x: number; y: number; color: string; t: number }[] = [];
+
+  /** A diamond whose time is up turns, shrinks and scatters upwards, like sparks joining the sky. */
+  function drawLeaving(ctx: any, drawn: typeof shownDone, time: number) {
+    for (const [key, at] of shownDone) if (!drawn.has(key)) leaving.push({ ...at, t: time });
+    shownDone = drawn;
+    leaving = leaving.filter((l) => time - l.t < FADE_MS);
+    for (const { x, y, color, t } of leaving) {
+      const k = (time - t) / FADE_MS;
+      const size = (7 / view.scale) * (1 - k);
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.translate(x, y - k * 10);
+      ctx.rotate(k * Math.PI * 2);
+      ctx.strokeRect(-size * 0.7, -size * 0.7, size * 1.4, size * 1.4);
+      ctx.rotate(-k * Math.PI * 2);
+      for (let i = 0; i < 9; i++) {
+        const out = 4 + k * (18 + (i % 3) * 10);
+        ctx.beginPath();
+        ctx.arc(Math.cos(i * 0.7) * out, Math.sin(i * 0.7) * out * 0.6 - k * k * 40, 2 * (1 - k) + 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  /** A session's pull requests stand under each other; open ones first, and no more than four. */
+  function stack(pulls: readonly Pull[] | undefined, reach: number) {
+    const open = (p: Pull) => Number(p.state === "open" || p.state === "draft");
+    return [...(pulls ?? [])]
+      .sort((a, b) => open(b) - open(a) || (b.number ?? 0) - (a.number ?? 0))
+      .slice(0, 4)
+      .map((pull, i) => ({ pull, dy: (i * 17) / view.scale }));
   }
 
   let machines: string[] = [];
@@ -509,7 +610,9 @@ export function createEngine(
       const urgent = node.state === "waiting" || node.state === "error";
       seen.add(node.key);
       const tag = tagFor(node.key);
-      const text = small
+      const text = node.kind === "pull"
+        ? `${node.name.length > 34 ? `${node.name.slice(0, 33)}…` : node.name}\n${node.project} · ${node.pulls?.[0]?.state}`
+        : small
         ? `${node.name.length > 26 ? `${node.name.slice(0, 25)}…` : node.name}${open ? `\n${[node.reason ?? STATE_WORDS[node.state], ...details(node, settings)].join("\n")}` : ""}`
         : card(node, open);
       const running = node.children.filter((c) => c.kind === "subagent" && c.state === "working").length;
@@ -845,6 +948,31 @@ export function createEngine(
     gazing = !!at;
   }
 
+  /** Lets the pull requests without a session swirl between the shapes. */
+  function drawLoose(ctx: any, middle: { x: number; y: number }, now: number, elapsed: number, done: Map<string, { x: number; y: number; color: string }>) {
+    const unit = 1 / view.scale;
+    const obstacles = [
+      { x: 0, y: 0, r: figurePx * FIGURE_REACH },
+      // Wider than the shape, so that none drifts close enough to look like its own.
+      ...targets.map(({ x, y, reach }) => ({ x, y, r: reach * 1.8 + 8 * unit })),
+      // The diamonds sessions hold.
+      ...targets.flatMap((t) => stack(t.node.pulls, t.reach).map(({ dy }) => ({ x: t.x + t.reach * 0.55 + 8 + LOOSE_OFFSET * unit, y: t.y - t.reach * 0.55 + dy, r: LOOSE_REACH * unit }))),
+    ];
+    // Inside the faded edge.
+    const room = { halfWidth: (view.width / 2 - 24) * unit, halfHeight: (full.height / 2 - 24) * unit, obstacles, reach: LOOSE_REACH * unit, speed: LOOSE_SPEED * unit };
+    drift(motes, loose.map((n) => n.key), room, now, elapsed / 1000, hovered);
+    for (const node of loose) {
+      const mote = motes.get(node.key)!;
+      const pull = node.pulls![0]!;
+      const x = mote.x - LOOSE_OFFSET * unit;
+      // drawPull puts the diamond beside a shape: here there is none.
+      drawPull(ctx, pull, middle.x + x - 8, middle.y + mote.y, 0, now);
+      if (pull.state === "merged" || pull.state === "closed")
+        done.set(pull.url ?? String(pull.number), { x: middle.x + x, y: middle.y + mote.y, color: PULL_COLORS[pull.state]! });
+      targets.push({ node, x: mote.x, y: mote.y, reach: LOOSE_REACH * unit, solid: 0 });
+    }
+  }
+
   let raf = 0;
   let drawnAt = 0;
   function frame(now: number) {
@@ -969,15 +1097,22 @@ export function createEngine(
         anchors.push({ key: scene.center.key, x: 0, y: 0, radius: figurePx * FIGURE_REACH + 18, services: scene.center.tools });
     }
     satellites.draw(overlay, anchors, middle, now, small ? 6 : 8, small ? undefined : 11 / view.scale);
-    if (settings.pullRequests)
+    // On every shape that has one, also a session circling its lead, and on the figure.
+    const done = new Map<string, { x: number; y: number; color: string }>();
+    if (settings.pullRequests) {
+      const show = (pull: Pull, x: number, y: number, reach: number) => {
+        drawPull(overlay, pull, x, y, reach, now);
+        if (pull.state === "merged" || pull.state === "closed")
+          done.set(pull.url ?? String(pull.number), { x: x + reach * 0.55 + 8, y: y - reach * 0.55, color: PULL_COLORS[pull.state]! });
+      };
       for (const { node, x, y, reach } of targets)
-        if (node.pull && scene.bodies.includes(node))
-          drawPull(overlay, node.pull, middle.x + x, middle.y + y, reach, hovered === node.key);
-    // Without a shape, a workspace's pull request sits beside its name.
-    if (settings.pullRequests && plan)
-      for (const { node, x, y, radius } of plan.titles)
-        if (node.pull && bare.has(node.key))
-          drawPull(overlay, node.pull, middle.x + x + radius * 0.7, middle.y + y - radius * 0.7, 0, false);
+        if (node.kind !== "pull")
+          for (const { pull, dy } of stack(node.pulls, reach)) show(pull, middle.x + x, middle.y + y + dy, reach);
+      for (const { pull, dy } of stack(scene.center?.pulls, figurePx * FIGURE_REACH))
+        show(pull, middle.x, middle.y + dy, figurePx * FIGURE_REACH);
+    }
+    if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
+    drawLeaving(overlay, done, now);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) hovered = hit(pointer)?.key ?? null;
     host.style.cursor = hovered ? "pointer" : "default";
@@ -1021,6 +1156,11 @@ export function createEngine(
     const node = targets.find((t) => t.node.key === hovered)?.node ?? hit(event);
     hovered = null;
     pointer = null;
+    // A pull request without a session opens on GitHub.
+    if (node?.kind === "pull" && node.pulls?.[0]?.url) {
+      window.open(node.pulls[0].url, "_blank", "noopener");
+      return;
+    }
     if (node) {
       // To accept a request you need the chat, whatever else hangs under it. The small view
       // goes to the chat too when only subagents do.
@@ -1053,6 +1193,7 @@ export function createEngine(
     set,
     destroy() {
       cancelAnimationFrame(raf);
+      sky?.destroy();
       observer.disconnect();
       host.removeEventListener("pointermove", onMove);
       host.removeEventListener("pointerleave", onLeave);

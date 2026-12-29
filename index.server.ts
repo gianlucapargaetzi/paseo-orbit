@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { closeSubagents, listPulls, listSubagents } from "./server/subagents";
+import { closeSubagents, listSubagents } from "./server/subagents";
+import { listPulls } from "./server/pulls";
 import { pullsRpc } from "./shared/pulls";
 import { subagentsRpc } from "./shared/subagents";
 

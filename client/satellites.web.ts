@@ -19,7 +19,7 @@ function prism(n: number): Wire {
 const GLOBE: Wire = [circle((c, s) => [c, s, 0]), circle((c, s) => [0, c, s]), circle((c, s) => [c, 0, s])];
 const rim: Point[] = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]];
 const OCTA: Wire = [[...rim, rim[0]!], ...rim.map((p): Point[] => [[0, -1.2, 0], p, [0, 1.2, 0]])];
-const SHAPES: Record<string, Wire> = { Browser: GLOBE, "Microsoft 365": prism(4), Notion: prism(3) };
+const SHAPES: Record<string, Wire> = { Browser: GLOBE, Web: GLOBE, "Microsoft 365": prism(4), Notion: prism(3) };
 
 export type Anchor = {
   key: string;

@@ -1,5 +1,5 @@
-// The sidebar's night sky: a dark blue gradient that fades into the sidebar above and below, and stars
-// that drift and twinkle. Web only, like the view it lies behind.
+// The night sky behind the orbit: a dark blue gradient and stars that drift and twinkle. In the sidebar
+// it fades into the list above and below. Web only, like the view it lies behind.
 declare const document: any;
 declare const window: any;
 declare const ResizeObserver: any;
@@ -16,7 +16,7 @@ const FADE = "linear-gradient(180deg, transparent, #000 36%, #000 calc(100% - 96
 const AREA_PER_STAR = 1100;
 const MAX_EARNED = 60;
 
-export function createSky(host: any): { destroy(): void; earned(count: number): void } {
+export function createSky(host: any, fade = true): { destroy(): void; earned(count: number): void } {
   const sky = document.createElement("canvas");
   Object.assign(sky.style, {
     position: "absolute",
@@ -25,8 +25,7 @@ export function createSky(host: any): { destroy(): void; earned(count: number): 
     height: "100%",
     pointerEvents: "none",
     background: BACKGROUND,
-    maskImage: FADE,
-    webkitMaskImage: FADE,
+    ...(fade ? { maskImage: FADE, webkitMaskImage: FADE } : {}),
   });
   host.appendChild(sky);
   const ctx = sky.getContext("2d");

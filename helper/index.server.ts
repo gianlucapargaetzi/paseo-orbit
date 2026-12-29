@@ -3,7 +3,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homedir } from "node:os";
 import path from "node:path";
-import { readSteps } from "./server/steps";
+import { readPulls, readSteps } from "./server/steps";
 
 const POLL_MS = 2500;
 
@@ -19,7 +19,7 @@ export default function contribute(server: PluginServerContext) {
     const handle = paseo.agents.ref(agent.id);
     const project = path.join(config, "projects", agent.cwd.replace(/[^A-Za-z0-9]/g, "-"));
     let folder = "";
-    let written = "[]";
+    let written = "[[],[]]";
     let failure = "";
     let queue = Promise.resolve();
     const write = async (closing: boolean) => {
@@ -35,9 +35,10 @@ export default function contribute(server: PluginServerContext) {
           for (const step of steps) if (step.going) cutOff.set(step.run, Date.now());
           steps = await readSteps(folder, cutOff);
         }
-        const next = JSON.stringify(steps);
+        const pulls = await readPulls(folder);
+        const next = JSON.stringify([steps, pulls]);
         if (next === written) return;
-        await handle.setMetadata({ "orbit.steps": steps });
+        await handle.setMetadata({ "orbit.steps": steps, "orbit.pulls": pulls });
         written = next;
       } catch (error) {
         if (String(error) !== failure) console.error((failure = String(error)));

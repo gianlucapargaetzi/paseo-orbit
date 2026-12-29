@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createdBy } from "../shared/created";
 
 let connection: Promise<DaemonClient> | null = null;
 
@@ -23,14 +24,60 @@ async function connect(): Promise<DaemonClient> {
   return client;
 }
 
+/** What each subagent opened, read again only after it changed. */
+const opened = new Map<string, { seen: string; urls: string[] }>();
+
+async function openedBy(client: any, agentId: string, sub: any): Promise<string[]> {
+  const key = `${agentId}/${sub.id}`;
+  const seen = `${sub.status} ${sub.updatedAt}`;
+  const before = opened.get(key);
+  if (before?.seen === seen) return before.urls;
+  const page = await client.fetchProviderSubagentTimeline(agentId, sub.id, { direction: "tail", limit: 200 }).catch(() => null);
+  if (!page) return before?.urls ?? [];
+  const urls = [...new Set([...(before?.urls ?? []), ...(page.rows ?? []).flatMap((row: any) => createdBy(row.item))])];
+  opened.set(key, { seen, urls });
+  return urls;
+}
+
+/** What each session ran itself: all of its history once, then only the newest part. */
+const own = new Map<string, { urls: Set<string>; whole: boolean; busy: boolean }>();
+const MOST_PAGES = 100;
+
+export async function readOwn(client: any, agentId: string): Promise<string[]> {
+  let known = own.get(agentId);
+  if (!known) own.set(agentId, (known = { urls: new Set(), whole: false, busy: false }));
+  if (known.busy) return [...known.urls];
+  known.busy = true;
+  try {
+    let page = await client.fetchAgentTimeline(agentId, { direction: "tail", limit: 200 });
+    for (let pages = 1; ; pages += 1) {
+      for (const entry of page.entries ?? []) for (const url of createdBy(entry.item)) known.urls.add(url);
+      if (known.whole || !page.hasOlder || !page.startCursor || pages >= MOST_PAGES) break;
+      page = await client.fetchAgentTimeline(agentId, { direction: "before", cursor: page.startCursor, limit: 500 });
+    }
+    known.whole = true;
+  } catch {
+    // Tried again at the next look.
+  } finally {
+    known.busy = false;
+  }
+  return [...known.urls];
+}
+
 export async function listSubagents({ agentIds }: { agentIds: string[] }) {
   connection ??= connect();
   try {
     const client = await connection;
+    const created: Record<string, string[]> = {};
     const agents = Object.fromEntries(
       await Promise.all(
         agentIds.map(async (agentId) => {
           const { subagents } = await client.listProviderSubagents(agentId);
+          const urls = [
+            ...(await readOwn(client, agentId)),
+            ...(await Promise.all(subagents.map((s) => openedBy(client, agentId, s)))).flat(),
+          ];
+          if (urls.length) created[agentId] = urls;
           return [
             agentId,
             subagents.map((s) => ({
@@ -42,50 +89,13 @@ export async function listSubagents({ agentIds }: { agentIds: string[] }) {
         }),
       ),
     );
-    return { agents };
+    return { agents, created };
   } catch (error) {
     const broken = await connection.catch(() => null);
     connection = null;
     await broken?.close().catch(() => {});
     throw error;
   }
-}
-
-// Asking the forge is slow and rate limited, so an answer is kept for a minute.
-const pulls = new Map<string, { at: number; value: Promise<Pull | null> }>();
-type Pull = { number?: number; title: string; checks: string; state: string };
-
-export async function listPulls({ directories }: { directories: string[] }) {
-  connection ??= connect();
-  const client = await connection.catch((error) => {
-    connection = null;
-    throw error;
-  });
-  const found: Record<string, Pull> = {};
-  await Promise.all(
-    directories.map(async (directory) => {
-      let entry = pulls.get(directory);
-      if (!entry || Date.now() - entry.at > 60_000) {
-        entry = {
-          at: Date.now(),
-          value: client.checkoutPrStatus(directory).then(
-            ({ status }: any) =>
-              status && {
-                number: status.number,
-                title: status.title,
-                checks: status.checksStatus ?? "none",
-                state: status.isMerged ? "merged" : status.isDraft ? "draft" : String(status.state).toLowerCase(),
-              },
-            () => null,
-          ),
-        };
-        pulls.set(directory, entry);
-      }
-      const pull = await entry.value;
-      if (pull) found[directory] = pull;
-    }),
-  );
-  return { pulls: found };
 }
 
 export async function closeSubagents() {
