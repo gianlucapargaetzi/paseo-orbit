@@ -72,7 +72,7 @@ export function workflowSteps(metadata: unknown, status: string): Session["subag
 }
 export type Pull = { number?: number; title: string; checks: string; state: string };
 /** `generic`: the name is only the project folder's, so a session title says more. */
-export type Workspace = { id: string; name: string; status: string; generic?: boolean; pull?: Pull };
+export type Workspace = { id: string; name: string; status: string; generic?: boolean; pull?: Pull; project?: string };
 export type HostData = {
   serverId: string;
   label: string;
@@ -91,6 +91,8 @@ export type Node = {
   kind: "workspace" | "session" | "subagent" | "task";
   state: State;
   role: string | null;
+  /** The Paseo project it belongs to. */
+  project?: string;
   /** A subagent that is a step of a workflow. */
   step?: boolean;
   /** A step that is shown, finished or not, while its run goes on. */
@@ -133,6 +135,9 @@ function workspaceState(status: string): State {
   return status === "done" ? "inactive" : "idle";
 }
 
+/** A merged or closed pull request is done with: it no longer shows. */
+const openPull = (w: Workspace) => w.pull?.state === "open" || w.pull?.state === "draft";
+
 export function buildTree(hosts: readonly HostData[], screenHost: string): Node[] {
   const sessions = new Map<string, { session: Session; host: HostData; node: Node }>();
   const workspaceNames = new Map<string, string>();
@@ -151,11 +156,14 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
       tabs.set(key, (tabs.get(key) ?? 0) + 1);
     }
   }
+  const projects = new Map<string, string>();
+  for (const host of hosts)
+    for (const w of host.workspaces) if (w.project) projects.set(keyOf(host.serverId, w.id), w.project);
   const hostName = (host: HostData) => (host.serverId === screenHost ? null : host.label);
 
   const pulls = new Map<string, Pull>();
   for (const host of hosts)
-    for (const w of host.workspaces) if (w.pull) pulls.set(keyOf(host.serverId, w.id), w.pull);
+    for (const w of host.workspaces) if (openPull(w)) pulls.set(keyOf(host.serverId, w.id), w.pull!);
 
   for (const host of hosts) {
     for (const s of host.sessions) {
@@ -194,6 +202,7 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
           machine: host.label,
           place: only ? workspace : undefined,
           role: s.role,
+          project: workspace ? projects.get(workspace) : undefined,
           badge: ROLE_TITLE[s.role ?? ""],
           host: hostName(host),
           open: { serverId: host.serverId, agentId: s.id },
@@ -270,13 +279,14 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
         key: keyOf(host.serverId, w.id),
         name: w.name,
         kind: "workspace",
+        project: w.project,
         state: mostUrgent(
           children.map((c) => c.state),
           workspaceState(w.status),
         ),
         role: null,
         unread: children.some((c) => c.unread),
-        pull: w.pull,
+        pull: openPull(w) ? w.pull : undefined,
         machine: host.label,
         host: hostName(host),
         open: { serverId: host.serverId, workspaceId: w.id },

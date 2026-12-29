@@ -175,6 +175,7 @@ export function useHostData(screenHost: string): HostsState {
             id: w.id,
             name: w.title || w.name,
             status: w.status,
+            project: w.projectDisplayName,
             generic: !w.title && w.name === w.projectDisplayName,
           })),
       };

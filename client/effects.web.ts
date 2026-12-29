@@ -3,7 +3,7 @@
 const SPARK_MS = 800;
 const APPEAR_MS = 500;
 const DISSOLVE_MS = 900;
-const FLICKER_MS = 350;
+const FLICKER_MS = 220;
 
 type Kind = "send" | "back" | "burst" | "flicker";
 type Spot = { x: number; y: number; size: number };
@@ -102,7 +102,8 @@ export function createEffects() {
         const at = spot(frame);
         const k = (now - t) / SPARK_MS;
         if (kind === "flicker") {
-          glow(ctx, at.x, at.y, at.size * 1.1, "255,225,190", 0.28 * Math.sin(Math.PI * clamp((now - t) / FLICKER_MS)));
+          // On at once and gone fast: a flash, not a swell.
+          glow(ctx, at.x, at.y, at.size * 0.75, "255,240,215", 0.9 * (1 - clamp((now - t) / FLICKER_MS)) ** 0.6);
         } else if (kind === "burst") {
           for (let i = 0; i < 10; i++) {
             const r = at.size + ease(clamp(k)) * 34;

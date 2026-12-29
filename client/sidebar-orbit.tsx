@@ -6,6 +6,7 @@ import { clampHeight, saveHeight, savedHeight } from "./height";
 import { buildTree, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
+import { starsToday } from "./day";
 import { useHostData } from "./useHostData";
 
 /** The orbit, always in the sidebar: what is active now, under the director if there is one. */
@@ -26,6 +27,7 @@ function Mini({
   const settings = useOrbitSettings();
   const view = useRef<View>(null);
   const sky = useRef<View>(null);
+  const night = useRef<ReturnType<typeof createSky> | null>(null);
   const engine = useRef<Engine | null>(null);
   const go = useRef(openScreen);
   go.current = openScreen;
@@ -87,7 +89,12 @@ function Mini({
     return () => engine.current?.destroy();
   }, []);
   useEffect(() => engine.current?.set(scene), [scene]);
-  useEffect(() => createSky(sky.current), []);
+  useEffect(() => {
+    night.current = createSky(sky.current);
+    return () => night.current?.destroy();
+  }, []);
+  // The whole tree, so what finishes while hidden from the orbit counts too.
+  useEffect(() => night.current?.earned(starsToday(buildTree(hosts, screenHost))), [hosts, screenHost]);
 
   return (
     // Out to the sidebar's edges, so the sky has no border at the sides.
