@@ -9,6 +9,7 @@ import {
   buildTree,
   countStates,
   dropFinished,
+  dropIdle,
   findDirector,
   type Node,
   onlyActive,
@@ -75,7 +76,8 @@ function Orbit({
     () => dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()),
     [hosts, screenHost],
   );
-  const tree = useMemo(() => (showInactive ? all : onlyActive(all)), [all, showInactive]);
+  const fresh = useMemo(() => dropIdle(all, Number(settings.hideIdle) * 60_000, Date.now()), [all, settings.hideIdle]);
+  const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);
   const path = pathTo(tree, focus === undefined ? (findDirector(tree)?.key ?? null) : focus);
   const center = path[path.length - 1] ?? null;
   const scene = useMemo(() => {
@@ -150,6 +152,9 @@ function Orbit({
     `${counts.working} working`,
     `${counts.idle} idle`,
     counts.inactive ? `${counts.inactive} not active` : "",
+    countStates(all).idle + countStates(all).inactive > countStates(fresh).idle + countStates(fresh).inactive
+      ? `${countStates(all).idle + countStates(all).inactive - countStates(fresh).idle - countStates(fresh).inactive} long idle hidden`
+      : "",
     unreachable.length ? `unreachable: ${unreachable.join(", ")}` : "",
   ]
     .filter(Boolean)

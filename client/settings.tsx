@@ -1,5 +1,5 @@
 import { type PluginSurfaceProps, useSettings } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Text } from "react-native";
 import { DEFAULT_SETTINGS, type OrbitSettings, orbitSettings } from "../shared/settings";
 
@@ -9,10 +9,21 @@ export function useOrbitSettings(): OrbitSettings {
   return state.status === "ready" ? state.values : DEFAULT_SETTINGS;
 }
 
-const SECTIONS: { title: string; rows: [keyof OrbitSettings, string, string?][] }[] = [
+type Switch = Exclude<keyof OrbitSettings, "hideIdle">;
+const HIDE_IDLE: { label: string; value: OrbitSettings["hideIdle"] }[] = [
+  { label: "Never", value: "0" },
+  { label: "15 minutes", value: "15" },
+  { label: "30 minutes", value: "30" },
+  { label: "1 hour", value: "60" },
+  { label: "4 hours", value: "240" },
+  { label: "1 day", value: "1440" },
+];
+
+const SECTIONS: { title: string; rows: [Switch, string, string?][] }[] = [
   {
     title: "View",
     rows: [
+      ["tools", "External tools", "A satellite beside a session while it calls a connector or MCP server."],
       ["perMachine", "One orbit per machine", "Off: everything circles in one orbit."],
       ["sparks", "Event sparks", "Work sent, finished, needs you, arrivals and departures."],
       ["flicker", "Activity flicker", "A soft flash when a session does something."],
@@ -42,6 +53,17 @@ export function OrbitSettingsScreen({ theme }: PluginSurfaceProps) {
   const { values } = state;
   return (
     <>
+      <SettingsSection title="Idle sessions">
+        <SettingsCard>
+          <SettingsSelect
+            label="Hide when idle for"
+            hint="A session comes back once it works again. Unread and waiting ones stay."
+            value={values.hideIdle}
+            options={HIDE_IDLE}
+            onValueChange={(hideIdle) => void state.save({ ...values, hideIdle }, state.revision)}
+          />
+        </SettingsCard>
+      </SettingsSection>
       {SECTIONS.map((section) => (
         <SettingsSection key={section.title} title={section.title}>
           <SettingsCard>

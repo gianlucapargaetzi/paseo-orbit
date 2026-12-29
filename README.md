@@ -38,6 +38,8 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Room**: every body gets as much of the orbit as what circles it, so shapes do not overlap; with more to show, all but the figure gets smaller. In a narrow view (sidebar, phone) a title may be crossed by what circles under it.
 - **Workspaces with several sessions**: the sessions circle each other, with the workspace name curved round them and nothing in the middle.
 - **Roles**: a session labelled `orbit.role` `director` or `project-lead` keeps that title over it, also when idle.
+- **External tools**: while a session calls a connector or MCP server, a violet satellite curls out of it, with points running from the session to it, and curls back a few seconds after. Paseo's own tools and command line programs are not shown, nor are calls made by subagents or workflow steps. State is read every 2.5 seconds, so it can show that late.
+- **Idle**: a session idle for an hour (Settings, "Hide when idle for") leaves the orbit and comes back once it works again, as after your next message. Ones with an unread answer, a role title, or something running under them stay.
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
 - **Click** looks inside, or opens the session when there is nothing inside. **Open** or a click on the figure opens the current one.
 
