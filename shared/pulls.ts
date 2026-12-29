@@ -1,14 +1,31 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-/** The pull request of each directory's branch, on this host. */
+const pull = z.object({
+  repo: z.string(),
+  number: z.number(),
+  title: z.string(),
+  /** `open`, `draft`, `merged` or `closed`. */
+  state: z.string(),
+  /** `success`, `failure`, `pending` or `none`. */
+  checks: z.string(),
+  url: z.string(),
+  branch: z.string(),
+  /** When it was merged or closed. */
+  doneAt: z.number().optional(),
+});
+export type RepoPull = z.infer<typeof pull>;
+
+/**
+ * The pull requests of every GitHub repository in or directly under these directories, asked on
+ * this host: open ones, and those merged or closed in the last day.
+ */
 export const pullsRpc = defineRpc({
   name: "pulls.list",
   input: z.object({ directories: z.array(z.string()) }),
   output: z.object({
-    pulls: z.record(
-      z.string(),
-      z.object({ number: z.number().optional(), title: z.string(), checks: z.string(), state: z.string() }),
-    ),
+    pulls: z.array(pull),
+    /** What is checked out in a directory that is itself a repository. */
+    checkouts: z.record(z.string(), z.object({ repo: z.string(), branch: z.string() })),
   }),
 });

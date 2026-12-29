@@ -52,42 +52,6 @@ export async function listSubagents({ agentIds }: { agentIds: string[] }) {
 }
 
 // Asking the forge is slow and rate limited, so an answer is kept for a minute.
-const pulls = new Map<string, { at: number; value: Promise<Pull | null> }>();
-type Pull = { number?: number; title: string; checks: string; state: string };
-
-export async function listPulls({ directories }: { directories: string[] }) {
-  connection ??= connect();
-  const client = await connection.catch((error) => {
-    connection = null;
-    throw error;
-  });
-  const found: Record<string, Pull> = {};
-  await Promise.all(
-    directories.map(async (directory) => {
-      let entry = pulls.get(directory);
-      if (!entry || Date.now() - entry.at > 60_000) {
-        entry = {
-          at: Date.now(),
-          value: client.checkoutPrStatus(directory).then(
-            ({ status }: any) =>
-              status && {
-                number: status.number,
-                title: status.title,
-                checks: status.checksStatus ?? "none",
-                state: status.isMerged ? "merged" : status.isDraft ? "draft" : String(status.state).toLowerCase(),
-              },
-            () => null,
-          ),
-        };
-        pulls.set(directory, entry);
-      }
-      const pull = await entry.value;
-      if (pull) found[directory] = pull;
-    }),
-  );
-  return { pulls: found };
-}
-
 export async function closeSubagents() {
   const client = await connection?.catch(() => null);
   connection = null;

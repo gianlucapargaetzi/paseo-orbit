@@ -27,7 +27,7 @@ Update with `paseo plugin update paseo-orbit`, remove with `paseo plugin remove 
 
 ## What it reads
 
-Titles, states and usage figures of the agents on your connected hosts, the last 200 timeline entries of loaded sessions (to find subagents), and, for this host, pull request status through Paseo. To ask the local daemon it reads the listen address from `config.json` and uses `PASEO_PASSWORD` if set. It sends nothing to any other service.
+Titles, states and usage figures of the agents on your connected hosts, the last 200 timeline entries of loaded sessions (to find subagents), and, for this host, the pull requests of the GitHub repositories in this host's workspaces, through your `gh` login. To ask the local daemon it reads the listen address from `config.json` and uses `PASEO_PASSWORD` if set. It sends nothing to any other service.
 
 ## What it shows
 
@@ -60,7 +60,7 @@ Settings > Plugins > paseo-orbit:
 - **One orbit per machine**: a cluster per host instead of one orbit.
 - **Event sparks**: a spark out when a session starts working, back when it finishes, a burst when it needs you; arrivals appear where their spark lands, departures dissolve.
 - **Activity flicker**: a soft flash when a session's activity or context changes.
-- **Pull requests**: a diamond with the number beside a workspace, coloured by its checks. This host only.
+- **Pull requests**: a diamond with the number, green open, purple merged, red closed, with a dot for the checks. It sits on the session with the branch or the issue's build, else on a shape of its own, and bursts when it merges. Merged and closed ones stay for an hour (Settings, "Keep merged pull requests for"), then dissolve. Also box builds, as long as this host has a checkout of the repository.
 - **Shown on hover**: model, context used, time since start, time since your last message, cost.
 
 ## Phone

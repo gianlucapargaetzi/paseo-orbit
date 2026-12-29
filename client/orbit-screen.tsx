@@ -9,7 +9,7 @@ import {
   buildTree,
   countStates,
   dropFinished,
-  dropIdle,
+  dropDonePulls, dropIdle,
   findDirector,
   type Node,
   onlyActive,
@@ -76,7 +76,10 @@ function Orbit({
     () => dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()),
     [hosts, screenHost],
   );
-  const fresh = useMemo(() => dropIdle(all, Number(settings.hideIdle) * 60_000, Date.now()), [all, settings.hideIdle]);
+  const fresh = useMemo(
+    () => dropIdle(dropDonePulls(all, Number(settings.keepMerged) * 60_000, Date.now()), Number(settings.hideIdle) * 60_000, Date.now()),
+    [all, settings.hideIdle, settings.keepMerged],
+  );
   const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);
   const path = pathTo(tree, focus === undefined ? (findDirector(tree)?.key ?? null) : focus);
   const center = path[path.length - 1] ?? null;

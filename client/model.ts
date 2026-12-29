@@ -4,6 +4,9 @@
 //
 // Whatever node is in focus is the figure in the middle; its children orbit it.
 
+import type { RepoPull } from "../shared/pulls";
+import { attachPulls, type Checkout } from "./pulls.ts";
+
 export const PARENT_LABEL = "paseo.parent-agent-id";
 export const PARENT_HOST_LABEL = "paseo.parent-server-id";
 /** The same for the view only: Paseo refuses its own parent labels from an agent. */
@@ -70,14 +73,16 @@ export function workflowSteps(metadata: unknown, status: string): Session["subag
       : [],
   );
 }
-export type Pull = { number?: number; title: string; checks: string; state: string };
+export type Pull = { number?: number; title: string; checks: string; state: string; url?: string; doneAt?: number };
 /** `generic`: the name is only the project folder's, so a session title says more. */
-export type Workspace = { id: string; name: string; status: string; generic?: boolean; pull?: Pull; project?: string };
+export type Workspace = { id: string; name: string; status: string; generic?: boolean; project?: string; checkout?: Checkout };
 export type HostData = {
   serverId: string;
   label: string;
   workspaces: Workspace[];
   sessions: Session[];
+  /** Only the screen's own host asks for them. */
+  pulls?: RepoPull[];
 };
 
 export type Target = { serverId: string; agentId?: string; workspaceId?: string };
@@ -88,7 +93,8 @@ export type Node = {
   /** The name of the host it runs on, the screen's own included. */
   machine?: string;
   name: string;
-  kind: "workspace" | "session" | "subagent" | "task";
+  /** `pull`: a pull request with no session or workspace of its own. */
+  kind: "workspace" | "session" | "subagent" | "task" | "pull";
   state: State;
   role: string | null;
   /** The Paseo project it belongs to. */
@@ -135,9 +141,6 @@ function workspaceState(status: string): State {
   return status === "done" ? "inactive" : "idle";
 }
 
-/** A merged or closed pull request is done with: it no longer shows. */
-const openPull = (w: Workspace) => w.pull?.state === "open" || w.pull?.state === "draft";
-
 export function buildTree(hosts: readonly HostData[], screenHost: string): Node[] {
   const sessions = new Map<string, { session: Session; host: HostData; node: Node }>();
   const workspaceNames = new Map<string, string>();
@@ -160,10 +163,6 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
   for (const host of hosts)
     for (const w of host.workspaces) if (w.project) projects.set(keyOf(host.serverId, w.id), w.project);
   const hostName = (host: HostData) => (host.serverId === screenHost ? null : host.label);
-
-  const pulls = new Map<string, Pull>();
-  for (const host of hosts)
-    for (const w of host.workspaces) if (openPull(w)) pulls.set(keyOf(host.serverId, w.id), w.pull!);
 
   for (const host of hosts) {
     for (const s of host.sessions) {
@@ -198,7 +197,6 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
           unread: s.unread,
           tools: s.tools,
           info: s.info,
-          pull: only ? pulls.get(workspace!) : undefined,
           machine: host.label,
           place: only ? workspace : undefined,
           role: s.role,
@@ -286,7 +284,6 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
         ),
         role: null,
         unread: children.some((c) => c.unread),
-        pull: openPull(w) ? w.pull : undefined,
         machine: host.label,
         host: hostName(host),
         open: { serverId: host.serverId, workspaceId: w.id },
@@ -302,7 +299,10 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
     const id = r.session.workspaceId;
     if (!id || !listed.has(keyOf(r.host.serverId, id))) top.push(r.node);
   }
-  return top;
+  const checkouts = new Map<string, Checkout>();
+  for (const host of hosts)
+    for (const w of host.workspaces) if (w.checkout) checkouts.set(keyOf(host.serverId, w.id), w.checkout);
+  return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost);
 }
 
 /** Whether workflow steps hang under a node, at any depth. */
@@ -358,6 +358,15 @@ export function findDirector(nodes: readonly Node[]): Node | null {
   return null;
 }
 
+/** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
+export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): Node[] {
+  return nodes.flatMap((node) => {
+    const over = node.pull?.doneAt !== undefined && now - node.pull.doneAt >= ms;
+    if (over && node.kind === "pull") return [];
+    return [{ ...node, ...(over ? { pull: undefined } : {}), children: dropDonePulls(node.children, ms, now) }];
+  });
+}
+
 /** How long a subagent stays after it was last seen working. */
 export const LINGER_MS = 4_000;
 
@@ -393,6 +402,7 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
         node.badge ||
         node.going ||
         node.unread ||
+        node.pull ||
         node.children.some((child) => !kept(child)),
     );
 }
@@ -411,7 +421,7 @@ export function dropIdle(nodes: readonly Node[], ms: number, now: number): Node[
   return nodes.flatMap((node) => {
     if (node.kind !== "session" && node.kind !== "workspace") return [node];
     const children = dropIdle(node.children, ms, now);
-    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge;
+    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pull;
     // A workspace says nothing about its age, so an idle one without sessions goes at once.
     const old = node.kind === "workspace" || now - lastActive(node) >= ms;
     if (resting && old && !children.some((c) => c.kind === "session" || c.state === "working")) return [];

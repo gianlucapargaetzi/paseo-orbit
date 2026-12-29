@@ -156,12 +156,12 @@ export function useHostData(screenHost: string): HostsState {
       }
       const open = (workspaces as any[]).filter((w) => !w.archivingAt);
       // Only this host's plugin can ask for pull requests.
-      const pulls =
+      const found =
         serverId === screenHost
           ? await askPulls
               .current({ directories: [...new Set(open.map((w) => w.workspaceDirectory).filter(Boolean))] as string[] })
               .then(
-                (result) => result.pulls,
+                (result) => result,
                 () => null,
               )
           : null;
@@ -169,9 +169,10 @@ export function useHostData(screenHost: string): HostsState {
         serverId,
         label,
         sessions,
+        pulls: found?.pulls,
         workspaces: open
           .map((w) => ({
-            pull: pulls?.[w.workspaceDirectory],
+            checkout: found?.checkouts[w.workspaceDirectory],
             id: w.id,
             name: w.title || w.name,
             status: w.status,

@@ -174,14 +174,6 @@ test("a long idle session is hidden until it works again", () => {
   assert.equal(dropIdle(tree, 0, now).length, 4);
 });
 
-test("only an open or draft pull request shows", () => {
-  const pull = (state: string) => {
-    const host = { serverId: "h", label: "h", sessions: [], workspaces: [{ id: "w", name: "w", status: "done", pull: { title: "t", checks: "none", state } }] };
-    return !!buildTree([host], "h")[0]!.pull;
-  };
-  assert.deepEqual(["open", "draft", "merged", "closed"].map(pull), [true, true, false, false]);
-});
-
 test("web search and fetch count as an external service", () => {
   assert.deepEqual(["WebSearch", "WebFetch", "web_search", "Read"].map(serviceOf), ["Web", "Web", "Web", null]);
 });
