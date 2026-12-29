@@ -7,7 +7,7 @@ export const orbitSettings = defineSettings({
   scope: "device",
   version: 1,
   schema: z.object({
-    hideIdle: z.enum(["0", "15", "30", "60", "240", "1440"]).default("60"),
+    hideIdle: z.enum(["0", "2", "5", "10", "15", "30", "60", "240", "1440"]).default("60"),
     tools: z.boolean().default(true),
     perMachine: z.boolean().default(false),
     sparks: z.boolean().default(true),
