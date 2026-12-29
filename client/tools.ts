@@ -1,4 +1,4 @@
-// The external services (MCP servers) a session is calling. Pure: no canvas, no DOM.
+// The external services (MCP servers and the web) a session is calling. Pure: no canvas, no DOM.
 
 /** How long a service stays after its last call, so that a short one is seen. */
 export const TOOL_LINGER_MS = 6_000;
@@ -11,6 +11,8 @@ const NAMES: Record<string, string> = { playwright: "Browser" };
 /** `mcp__server__tool` gives the service's name. Paseo's own tools are not external. */
 export function serviceOf(tool: unknown): string | null {
   if (typeof tool !== "string") return null;
+  // The agent's own web search and fetch, under whatever spelling its provider uses.
+  if (/^web_?(search|fetch)$/i.test(tool)) return "Web";
   const server = /^mcp__(.+?)__./.exec(tool)?.[1];
   if (!server || server === "paseo") return null;
   // Connectors come as claude_ai_<name>, plugin servers as plugin_<plugin>_<server>.

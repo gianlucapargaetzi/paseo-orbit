@@ -1,3 +1,4 @@
+import { serviceOf } from "../client/tools.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { details } from "../client/hover.ts";
@@ -179,4 +180,8 @@ test("only an open or draft pull request shows", () => {
     return !!buildTree([host], "h")[0]!.pull;
   };
   assert.deepEqual(["open", "draft", "merged", "closed"].map(pull), [true, true, false, false]);
+});
+
+test("web search and fetch count as an external service", () => {
+  assert.deepEqual(["WebSearch", "WebFetch", "web_search", "Read"].map(serviceOf), ["Web", "Web", "Web", null]);
 });
