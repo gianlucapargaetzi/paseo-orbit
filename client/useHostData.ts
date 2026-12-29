@@ -2,6 +2,7 @@ import { getPaseoClient, useHosts, usePaseo, useRpc } from "@getpaseo/plugin/cli
 import { useEffect, useRef, useState } from "react";
 import { pullsRpc } from "../shared/pulls";
 import { subagentsRpc } from "../shared/subagents";
+import { serviceOf, servicesInUse, type ToolCall } from "./tools";
 import { type HostData, workflowSteps, PARENT_HOST_LABEL, PARENT_LABEL, LINK_HOST_LABEL, LINK_LABEL, ROLE_LABEL, type Session } from "./model";
 
 const POLL_MS = 2500;
@@ -9,6 +10,7 @@ const POLL_MS = 2500;
 type Watch = {
   updatedAt: string;
   calls: Map<string, { label: string; running: boolean; recent: boolean }>;
+  tools: Map<string, ToolCall>;
   stop?: () => void;
 };
 
@@ -46,7 +48,16 @@ export function useHostData(screenHost: string): HostsState {
     let timer: ReturnType<typeof setTimeout>;
     const watches = new Map<string, Watch>();
 
-    const note = (watch: Watch, item: any) => {
+    const note = (watch: Watch, item: any, live = false) => {
+      const service = item?.type === "tool_call" ? serviceOf(item.name) : null;
+      if (service) {
+        const running = item.status === "running";
+        const before = watch.tools.get(item.callId);
+        // What the history says is over already is not lit again.
+        const ended = running ? undefined : (before?.ended ?? (live || before?.running ? Date.now() : undefined));
+        watch.tools.set(item.callId, { service, running, ended });
+        return;
+      }
       if (item?.type === "user_message" || item?.name === "agent_message") {
         for (const call of watch.calls.values()) call.recent = false;
         return;
@@ -63,7 +74,7 @@ export function useHostData(screenHost: string): HostsState {
     const follow = async (key: string, client: Pick<typeof paseo, "agents">, agent: any) => {
       let watch = watches.get(key);
       if (!watch) {
-        watch = { updatedAt: "", calls: new Map() };
+        watch = { updatedAt: "", calls: new Map(), tools: new Map() };
         watches.set(key, watch);
       }
       const current = watch;
@@ -71,7 +82,7 @@ export function useHostData(screenHost: string): HostsState {
       const timeline = client.agents.ref(agent.id).timeline;
       if (running && !current.stop) {
         current.stop = timeline.subscribe((update: any) => {
-          if (update.event?.type === "timeline") note(current, update.event.item);
+          if (update.event?.type === "timeline") note(current, update.event.item, true);
         });
       } else if (!running) {
         current.stop?.();
@@ -125,6 +136,7 @@ export function useHostData(screenHost: string): HostsState {
           parentHost: a.labels?.[PARENT_HOST_LABEL] ?? a.labels?.[LINK_HOST_LABEL] ?? null,
           role: a.labels?.[ROLE_LABEL] ?? null,
           tasks,
+          tools: servicesInUse(watches.get(key)?.tools.values() ?? [], a.status === "running", Date.now()),
           subagents: [
             ...(exact?.[a.id] ??
               [...(watches.get(key)?.calls ?? [])].map(([id, call]) => ({ id, ...call }))),

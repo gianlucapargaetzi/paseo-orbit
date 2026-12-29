@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { details } from "../client/hover.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
-import { buildTree, dropFinished, findDirector, type HostData, needingYou, onlyActive, pathTo, type Session } from "../client/model.ts";
+import { buildTree, dropFinished, findDirector, type HostData, dropIdle, needingYou, onlyActive, pathTo, type Session } from "../client/model.ts";
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   id,
@@ -152,4 +152,23 @@ test("a project lead carries its title and stays when it is closed", () => {
   const [lead] = buildTree([host("a", [session("p", { role: "project-lead", status: "closed" })], { p: "shop" })], "a");
   assert.equal(lead!.badge, "project lead");
   assert.equal(onlyActive([lead!]).length, 1);
+});
+
+test("a long idle session is hidden until it works again", () => {
+  const now = Date.parse("2026-01-01T12:00:00Z");
+  const old = { info: { updatedAt: "2026-01-01T09:00:00Z" } };
+  const names = { a: "Old", b: "Unread", c: "Fresh", d: "Working" };
+  const tree = buildTree(
+    [
+      host("h", [
+        session("a", old),
+        session("b", { ...old, unread: true }),
+        session("c", { info: { updatedAt: "2026-01-01T11:50:00Z" } }),
+        session("d", { ...old, status: "running" }),
+      ], names),
+    ],
+    "h",
+  );
+  assert.deepEqual(dropIdle(tree, 3_600_000, now).map((n) => n.name), ["Unread", "Fresh", "Working"]);
+  assert.equal(dropIdle(tree, 0, now).length, 4);
 });

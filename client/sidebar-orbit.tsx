@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropFinished, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { buildTree, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
 import { useOrbitSettings } from "./settings";
 import { useHostData } from "./useHostData";
 
@@ -49,7 +49,7 @@ function Mini({
     [hosts, screenHost],
   );
   const scene = useMemo(() => {
-    const tree = onlyActive(all, true);
+    const tree = dropIdle(onlyActive(all, true), Number(settings.hideIdle) * 60_000, Date.now());
     const center = findDirector(tree);
     const shown = center ? center.children : tree;
     // Whatever waits for you blinks here, also when it sits deeper or outside the director.

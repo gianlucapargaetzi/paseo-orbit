@@ -3,6 +3,7 @@
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
+import { type Anchor, createSatellites } from "./satellites.web";
 import { details } from "./hover";
 import { layout, type Layout, type Memory } from "./layout";
 import { chain, hasSteps, seats, type Node, type Pull, type State } from "./model";
@@ -129,6 +130,7 @@ export function createEngine(
   const near = layer(3);
   const over = layer(4);
   const fx = createEffects();
+  const satellites = createSatellites();
   let settings = DEFAULT_SETTINGS;
   const labels = layer(5, "div");
   Object.assign(labels.style, { inset: "0", overflow: "hidden" });
@@ -839,6 +841,19 @@ export function createEngine(
     // What left is still drawn while it dissolves.
     for (const ghost of fx.ghosts(now)) drawCrewmate(overlay, ghost, middle.x, middle.y, COLORS, now);
     fx.draw(overlay, middle, now);
+    // External services circle whoever is calling them, outside its own circles.
+    const anchors: Anchor[] = [];
+    if (settings.tools) {
+      for (const { node, x, y, reach } of targets) {
+        if (!node.tools?.length) continue;
+        const outer = Math.max(0, ...(plan?.runs ?? []).filter((r) => r.owner === node.key).map((r) => r.radius));
+        anchors.push({ key: node.key, x, y, radius: Math.max(reach + 14, outer + 12), services: node.tools });
+      }
+      // Looking inside a session, it is the figure.
+      if (scene.center?.tools?.length)
+        anchors.push({ key: scene.center.key, x: 0, y: 0, radius: figurePx * FIGURE_REACH + 18, services: scene.center.tools });
+    }
+    satellites.draw(overlay, anchors, middle, now, small ? 6 : 8, small ? undefined : 11 / view.scale);
     if (settings.pullRequests)
       for (const { node, x, y, reach } of targets)
         if (node.pull && scene.bodies.includes(node))

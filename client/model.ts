@@ -31,6 +31,8 @@ export type Session = {
   subagents: { id: string; label: string; running: boolean; recent?: boolean; failed?: boolean; step?: boolean; going?: boolean; run?: string }[];
   /** Shells and monitors still running after the turn. */
   tasks?: { id: string; label: string }[];
+  /** External services it is calling right now, by name. */
+  tools?: string[];
   /** Paseo marks it finished and not yet looked at. */
   unread?: boolean;
   info?: Info;
@@ -98,6 +100,8 @@ export type Node = {
   /** Why it needs the user, when `state` is waiting. */
   reason?: string;
   unread?: boolean;
+  /** External services it is calling right now, by name. */
+  tools?: string[];
   /** The sessions it started that are still at work, by name. */
   waitingFor?: string[];
   /** The role title of a lead; such a session is shown also while inactive. */
@@ -184,6 +188,7 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
           state,
           reason,
           unread: s.unread,
+          tools: s.tools,
           info: s.info,
           pull: only ? pulls.get(workspace!) : undefined,
           machine: host.label,
@@ -380,6 +385,28 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
         node.unread ||
         node.children.some((child) => !kept(child)),
     );
+}
+
+/** When a session last did anything or was written to. */
+const lastActive = (node: Node) =>
+  Math.max(Date.parse(node.info?.updatedAt ?? "") || 0, Date.parse(node.info?.lastUserAt ?? "") || 0);
+
+/**
+ * Takes out what has been idle for longer than `ms` (0: nothing). It comes back once it works
+ * again, as after your next message. What needs you, holds an unread answer, has a role title or
+ * has something shown under it stays.
+ */
+export function dropIdle(nodes: readonly Node[], ms: number, now: number): Node[] {
+  if (!ms) return [...nodes];
+  return nodes.flatMap((node) => {
+    if (node.kind !== "session" && node.kind !== "workspace") return [node];
+    const children = dropIdle(node.children, ms, now);
+    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge;
+    // A workspace says nothing about its age, so an idle one without sessions goes at once.
+    const old = node.kind === "workspace" || now - lastActive(node) >= ms;
+    if (resting && old && !children.some((c) => c.kind === "session" || c.state === "working")) return [];
+    return [{ ...node, children }];
+  });
 }
 
 export function countStates(nodes: readonly Node[]): Record<State, number> {
