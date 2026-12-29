@@ -55,7 +55,7 @@ test("a failure shows while the run is still going", () => {
   assert.deepEqual(states([started("1", "build"), line({ type: "failed", agentId: "1" }), started("2", "review")]), ["build:failed", "review:running"]);
 });
 
-test("finished steps stay until their run ends, then leave a minute later", () => {
+test("finished steps stay until their run ends, then leave a few seconds later", () => {
   assert.equal(readRun(started("1", "plan"), null)[0]!.going, true);
   assert.equal(readRun(started("1", "plan"), summary({ "1": "done" }))[0]!.going, false);
   const tree = (going: boolean) => {
@@ -67,8 +67,8 @@ test("finished steps stay until their run ends, then leave a minute later", () =
   const left = (going: boolean, now: number) => dropFinished(tree(going), seen, now)[0]!.children.length;
   assert.equal(left(true, 0), 1);
   assert.equal(left(true, 600_000), 1);
-  assert.equal(left(false, 630_000), 1);
-  assert.equal(left(false, 661_000), 0);
+  assert.equal(left(false, 603_000), 1);
+  assert.equal(left(false, 604_000), 0);
   const [running] = tree(true);
   assert.equal(onlyActive([{ ...running!, state: "working" }])[0]!.children.length, 1);
 });

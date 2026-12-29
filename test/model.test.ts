@@ -137,15 +137,15 @@ test("a session whose started session works elsewhere is waiting for it", () => 
   assert.deepEqual(tree[0]!.waitingFor, ["Build"]);
 });
 
-test("a finished subagent stays a minute, one finished before is not shown", () => {
+test("a finished subagent stays a few seconds, one finished before is not shown", () => {
   const node = (key: string, kind: any, state: any, children: any[] = []) =>
     ({ key, name: key, kind, state, role: null, host: null, open: { serverId: "a" }, children });
   const at = (state: string) => [node("s", "session", "idle", [node("s/run", "subagent", state), node("s/old", "subagent", "inactive")])];
   const seen = new Map<string, number>();
   const keys = (now: number, state: string) => dropFinished(at(state) as any, seen, now)[0]!.children.map((c) => c.key);
   assert.deepEqual(keys(0, "working"), ["s/run"]);
-  assert.deepEqual(keys(59_000, "inactive"), ["s/run"]);
-  assert.deepEqual(keys(60_000, "inactive"), []);
+  assert.deepEqual(keys(3_999, "inactive"), ["s/run"]);
+  assert.deepEqual(keys(4_000, "inactive"), []);
 });
 
 test("a project lead carries its title and stays when it is closed", () => {
