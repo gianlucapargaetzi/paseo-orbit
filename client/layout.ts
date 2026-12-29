@@ -3,6 +3,7 @@
 // Every body takes a disc as wide as all that circles it, and the discs share one orbit round
 // the figure. A body with sessions under it is a lead: they circle it outside a clear ring,
 // which holds its curved title. Sessions further down circle their parent without one.
+// A session with a role title keeps that title at any depth, with or without sessions under it.
 import type { Node } from "./model";
 
 const TAU = Math.PI * 2;
@@ -77,17 +78,21 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
   const local = outer ? outer + step : own;
-  if (!kids.length) return { node, own, leaves, leafRing, runs, kids, orbit: 0, r: local };
+  const titled = lead || node.badge !== undefined;
+  const text = titleText(node.badge ?? node.name);
+  const radius = titled ? Math.max(local + 4 * u, input.textWidth(text) / TITLE_ARC) : 0;
+  const title = titled ? { text, radius } : undefined;
+  const clear = radius + input.textSize * 0.8 + 1;
+  if (!kids.length)
+    return { node, own, leaves, leafRing, runs, kids, orbit: 0, title, r: titled && !input.compact ? clear : local };
 
-  const text = titleText(node.name);
-  const radius = lead ? Math.max(local + 4 * u, input.textWidth(text) / TITLE_ARC) : 0;
-  const inner = lead && !input.compact ? radius + input.textSize * 0.8 + 1 : local + u;
+  const inner = titled && !input.compact ? clear : local + u;
   const widest = Math.max(...kids.map((kid) => kid.r));
   const orbit = Math.max(
     inner + widest,
     kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
   );
-  return { node, own, leaves, leafRing, runs, kids, orbit, title: lead ? { text, radius } : undefined, r: orbit + widest + 2 * u };
+  return { node, own, leaves, leafRing, runs, kids, orbit, title, r: orbit + widest + 2 * u };
 }
 
 /** The largest scale at which every disc fits on one orbit round the figure. */

@@ -11,6 +11,8 @@ export const LINK_LABEL = "orbit.parent-agent-id";
 export const LINK_HOST_LABEL = "orbit.parent-server-id";
 /** Set on an agent to place it in the company: director, project-lead, issue-lead, engineer. */
 export const ROLE_LABEL = "orbit.role";
+/** Roles whose title is always written over their session, with or without sessions under it. */
+const ROLE_TITLE: Record<string, string> = { director: "director", "project-lead": "project lead" };
 
 export type State = "waiting" | "error" | "working" | "idle" | "inactive";
 /** Most urgent first: a group shows the most urgent state inside it. */
@@ -98,6 +100,8 @@ export type Node = {
   unread?: boolean;
   /** The sessions it started that are still at work, by name. */
   waitingFor?: string[];
+  /** The role title of a lead; such a session is shown also while inactive. */
+  badge?: string;
   /** The workspace a session has to itself: being there means being in that chat. */
   place?: string;
   /** Set when the node lives on another host than the one showing the screen. */
@@ -185,6 +189,7 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
           machine: host.label,
           place: only ? workspace : undefined,
           role: s.role,
+          badge: ROLE_TITLE[s.role ?? ""],
           host: hostName(host),
           open: { serverId: host.serverId, agentId: s.id },
           children: [
@@ -370,6 +375,7 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
       (node) =>
         kept(node) ||
         node.state !== "inactive" ||
+        node.badge ||
         node.going ||
         node.unread ||
         node.children.some((child) => !kept(child)),

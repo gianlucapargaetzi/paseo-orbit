@@ -147,3 +147,9 @@ test("a finished subagent stays a minute, one finished before is not shown", () 
   assert.deepEqual(keys(59_000, "inactive"), ["s/run"]);
   assert.deepEqual(keys(60_000, "inactive"), []);
 });
+
+test("a project lead carries its title and stays when it is closed", () => {
+  const [lead] = buildTree([host("a", [session("p", { role: "project-lead", status: "closed" })], { p: "shop" })], "a");
+  assert.equal(lead!.badge, "project lead");
+  assert.equal(onlyActive([lead!]).length, 1);
+});

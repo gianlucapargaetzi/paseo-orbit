@@ -36,6 +36,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Leads**: a session with sessions under it carries its name as a curved title; they circle it. Other names show under the pointer, or when a session needs you.
 - **Workflows**: each run has its own circle round its session. Steps appear on it one by one; when the run is over they fly back and the circle unwinds.
 - **Room**: every body gets as much of the orbit as what circles it, so shapes do not overlap; with more to show, all but the figure gets smaller. In a narrow view (sidebar, phone) a title may be crossed by what circles under it.
+- **Roles**: a session labelled `orbit.role` `director` or `project-lead` keeps that title over it, also when idle.
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
 - **Click** looks inside, or opens the session when there is nothing inside. **Open** or a click on the figure opens the current one.
 
