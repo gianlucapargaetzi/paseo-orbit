@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { details } from "./hover";
+import { layout, type Layout, type Memory } from "./layout";
 import { chain, hasSteps, seats, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -26,7 +27,17 @@ declare const ResizeObserver: any;
 declare const requestAnimationFrame: (cb: (now: number) => void) => number;
 declare const cancelAnimationFrame: (id: number) => void;
 
-const FIGURE_PX = 280;
+/** The figure's canvas: at most, at least, and in between a share of the view's shorter side. */
+const FIGURE = { max: 258, min: 200, share: 0.445 };
+/** The part of that canvas the figure itself fills, as a radius. */
+const FIGURE_REACH = 0.26;
+/** A solid is drawn at about 0.45 of the size the painter is given. */
+const SIZE_PER_RADIUS = 2.2;
+/** A workflow that ended: its steps fly into the session and the circle unwinds. */
+const EXIT_MS = 1600;
+/** How long a new step grows and a new circle draws itself. */
+const GROW_MS = 350;
+const CIRCLE_MS = 500;
 /** The design size the whole scene is scaled from. */
 const STAGE = { width: 760, height: 600 };
 /** The sidebar's small view keeps less air round the rings, so things stay legible. */
@@ -73,7 +84,9 @@ Object.assign(TIER_SOLIDS, { antiprism: ANTIPRISM, diamond: DIAMOND });
 const tierOf = (node: Node) => {
   if (node.kind === "task") return "premium";
   if (node.kind === "subagent") return node.step ? "diamond" : undefined;
-  return SOLID[node.role ?? ""] ?? "antiprism";
+  // Whoever has sessions under them is drawn as a lead, with or without the role.
+  const lead = node.children.some((c) => c.kind === "session") ? SOLID["project-lead"] : "antiprism";
+  return SOLID[node.role ?? ""] ?? lead;
 };
 const STATE_WORDS: Record<State, string> = {
   waiting: "needs you",
@@ -91,8 +104,6 @@ const MAX_MOONS = 12;
 /** How far apart workflow steps sit at most, in radians: round a session, and inside it. */
 const MOON_GAP = 0.55;
 const SEAT_GAP = 0.38;
-/** Past this many bodies only the busy ones keep their name without a hover. */
-const CROWD = 12;
 
 export function createEngine(
   host: any,
@@ -146,6 +157,14 @@ export function createEngine(
   let insetTarget = 0;
   /** The figure's size without anything covering it. */
   let baseScale = 1;
+  let figurePx = FIGURE.max;
+  const memory: Memory = { angles: new Map() };
+  /** When each step and each workflow circle was first drawn in this view. */
+  const born = new Map<string, number>();
+  type Ring = { owner: string; radius: number; steps: { angle: number; r: number; node: Node }[] };
+  let rings = new Map<string, Ring>();
+  let ended: (Ring & { t: number })[] = [];
+  let fresh = true;
   /** Everything a pointer can land on, in scene coordinates, from the last frame. */
   let targets: { node: Node; x: number; y: number; reach: number }[] = [];
   const tags = new Map<string, any>();
@@ -172,7 +191,9 @@ export function createEngine(
     // A taller small view opens the rings towards a circle, so the height gets used.
     if (small)
       orbit.tuning.tilt = Math.min(1, Math.max(0.55, (height / baseScale / 2 - 45) / SMALL_RADIUS));
-    const size = Math.round(FIGURE_PX * baseScale);
+    const shorter = Math.min(width, height) / baseScale;
+    figurePx = Math.min(FIGURE.max, Math.max(FIGURE.min, shorter * FIGURE.share));
+    const size = Math.round(figurePx * baseScale);
     Object.assign(figure.style, {
       width: `${size}px`,
       height: `${size}px`,
@@ -213,6 +234,14 @@ export function createEngine(
     const center = next.center?.key ?? null;
     // A change of view places everyone at once; within a view, arrivals fly in.
     const settled = center !== shown || scene.bodies.length === 0;
+    if (center !== shown) {
+      memory.k = undefined;
+      memory.angles.clear();
+      born.clear();
+      rings = new Map();
+      ended = [];
+      fresh = true;
+    }
     const wanted = new Map(next.bodies.map((b) => [b.key, b]));
     settings = next.settings ?? DEFAULT_SETTINGS;
     insetTarget = next.inset ?? 0;
@@ -228,7 +257,8 @@ export function createEngine(
         if (!after) continue;
         const still = new Set(after.children.map((c) => c.key));
         for (const child of before.children)
-          if (!still.has(child.key) && !wanted.has(child.key)) fx.leave(child.key, t, before.key);
+          // Workflow steps have their own way out.
+          if (!child.step && !still.has(child.key) && !wanted.has(child.key)) fx.leave(child.key, t, before.key);
       }
     for (const b of next.bodies) {
       const status = b.state === "working" ? "working" : "idle";
@@ -423,17 +453,13 @@ export function createEngine(
   function drawLabels() {
     const { width, height, scale, top } = view;
     const seen = new Set<string>();
-    const crowded = scene.bodies.length > CROWD;
     for (const { node, x, y, reach } of targets) {
       const open = hovered === node.key;
-      const body = scene.bodies.includes(node);
-      const quiet = node.state === "inactive" || node.state === "idle";
-      // The small view names only what is under the pointer or needs you.
       const current = holds(node, here);
       // A failed subagent only turns red: a name under it would run into its session's.
       const urgent = node.state === "waiting" || (node.state === "error" && node.kind !== "subagent");
-      const wanted = current || urgent || (!small && body && !(crowded && quiet));
-      if (!open && !wanted) continue;
+      // Every other name shows under the pointer only.
+      if (!open && !urgent) continue;
       seen.add(node.key);
       const tag = tagFor(node.key);
       const text = small
@@ -513,6 +539,164 @@ export function createEngine(
 
   const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
+  /** A shape that is not one of the orbit's bodies: it circles one. */
+  function drawSmall(node: Node, x: number, y: number, depth: number, size: number, i: number, time: number) {
+    const shape = {
+      id: node.key,
+      status: node.state === "working" ? "working" : "idle",
+      phase: "orbiting",
+      leaveMode: null,
+      x,
+      y,
+      depth,
+      size,
+      // A finished step of a running workflow stays readable.
+      alpha: node.state !== "inactive" ? 1 : node.step ? 0.75 : small ? 0.6 : 0.35,
+      unfold: 1,
+      spark: 0,
+      trail: [],
+      work: node.state === "working" ? 1 : 0,
+      spin: time / 900 + i,
+      nudge: 0,
+      flash: 0,
+      flicker: 0,
+      seed: i * 137,
+      tier: tierOf(node),
+    };
+    drawBody((depth >= 0.5 ? near : far).getContext("2d"), shape, node, time);
+    // Where it is, so it can leave from there.
+    fx.seen(node.key, { ...shape, alpha: 1, work: 0, status: "idle" });
+  }
+
+  const middleOf = () => ({ x: view.width / 2 / view.scale, y: full.height / 2 / view.scale });
+
+  /** Where the layout puts every shape, or nothing when this view keeps fixed seats or clusters. */
+  function arrange(time: number, elapsed: number): Layout | null {
+    if (machines.length > 1 || (scene.center && scene.bodies.some((b) => b.step))) return null;
+    const textSize = (small ? 10 : 12) / view.scale;
+    const ruler = over.getContext("2d");
+    ruler.font = `600 ${textSize}px system-ui`;
+    return layout(scene.bodies, {
+      width: view.width / view.scale,
+      height: view.height / view.scale,
+      robot: figurePx * FIGURE_REACH,
+      textSize,
+      compact: view.width < NARROW_WIDTH,
+      textWidth: (text) => ruler.measureText(text).width + text.length,
+      now: time,
+      memory,
+      ease: 1 - Math.exp(-elapsed / GLIDE_MS),
+    });
+  }
+
+  function drawCircle(x: number, y: number, radius: number, sweep: number) {
+    if (sweep <= 0) return;
+    const ctx = far.getContext("2d");
+    const middle = middleOf();
+    ctx.save();
+    ctx.strokeStyle = "#ffa257";
+    ctx.globalAlpha = 0.4;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(middle.x + x, middle.y + y, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, sweep));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 0..1 since something first showed; what was there when the view opened is complete. */
+  function since(key: string, time: number, ms: number) {
+    let at = born.get(key);
+    if (at === undefined) born.set(key, (at = fresh ? -Infinity : time));
+    return Math.min(1, (time - at) / ms);
+  }
+
+  /** Everything that circles a body, and the sessions round a lead. */
+  function drawArranged(plan: Layout, time: number) {
+    const middle = middleOf();
+    for (const { from, to } of plan.links) {
+      if (linked(to.node)) drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
+      else {
+        const ctx = far.getContext("2d");
+        ctx.save();
+        ctx.strokeStyle = "#7fdcff";
+        ctx.globalAlpha = 0.18;
+        ctx.beginPath();
+        ctx.moveTo(middle.x + from.x, middle.y + from.y);
+        ctx.lineTo(middle.x + to.x, middle.y + to.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    const next = new Map<string, Ring>();
+    const steps = new Set<string>();
+    for (const run of plan.runs) {
+      drawCircle(run.x, run.y, run.radius, since(run.id, time, CIRCLE_MS));
+      for (const step of run.steps) steps.add(step.key);
+      next.set(run.id, { owner: run.owner, radius: run.radius, steps: run.steps.map(({ angle, r, node }) => ({ angle, r, node })) });
+    }
+    // Bodies are painted with the orbit; all others here.
+    const bodies = new Set(scene.bodies.map((b) => b.key));
+    let i = 0;
+    for (const spot of plan.spots.values()) {
+      i += 1;
+      if (bodies.has(spot.key)) continue;
+      const grow = steps.has(spot.key) ? since(spot.key, time, GROW_MS) : 1;
+      drawSmall(spot.node, spot.x, spot.y, spot.depth, spot.r * SIZE_PER_RADIUS * grow, i, time);
+      targets.push({ node: spot.node, x: spot.x, y: spot.y, reach: spot.r * 1.4 });
+    }
+    for (const [id, ring] of rings) if (!next.has(id)) ended.push({ ...ring, t: time });
+    rings = next;
+    ended = ended.filter((ring) => time - ring.t < EXIT_MS && plan.spots.has(ring.owner));
+    for (const ring of ended) {
+      const owner = plan.spots.get(ring.owner)!;
+      const exit = (time - ring.t) / EXIT_MS;
+      // The circle unwinds once most steps have left it.
+      drawCircle(owner.x, owner.y, ring.radius, 1 - Math.max(0, (exit - 0.45) / 0.55));
+      ring.steps.forEach((step, n) => {
+        // One after another, each spirals into its session and shrinks.
+        const q = Math.max(0, Math.min(1, (exit - (n / ring.steps.length) * 0.45) / 0.5));
+        if (q === 1) return;
+        const radius = ring.radius * (1 - q * q);
+        const angle = step.angle + q * 1.4;
+        const size = step.r * SIZE_PER_RADIUS * (1 - 0.7 * q);
+        drawSmall(step.node, owner.x + Math.cos(angle) * radius, owner.y + Math.sin(angle) * radius, 1, size, n, time);
+      });
+    }
+    fresh = false;
+  }
+
+  /** A lead's name, curved close over it. */
+  function drawTitles(ctx: any, plan: Layout) {
+    const textSize = (small ? 10 : 12) / view.scale;
+    const middle = middleOf();
+    ctx.save();
+    ctx.font = `600 ${textSize}px system-ui`;
+    ctx.textAlign = "center";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#05070d";
+    for (const title of plan.titles) {
+      const { node } = title;
+      const tint = tintOf(node);
+      ctx.fillStyle = tint ? `rgb(${tint.join(",")})` : holds(node, here) ? "#ffffff" : "#ffc79a";
+      ctx.globalAlpha = node.state === "inactive" ? 0.45 : 1;
+      const total = ctx.measureText(title.text).width + title.text.length;
+      let angle = -Math.PI / 2 - total / title.radius / 2;
+      for (const letter of title.text) {
+        const half = (ctx.measureText(letter).width + 1) / title.radius / 2;
+        angle += half;
+        ctx.save();
+        ctx.translate(middle.x + title.x + Math.cos(angle) * title.radius, middle.y + title.y + Math.sin(angle) * title.radius);
+        ctx.rotate(angle + Math.PI / 2);
+        ctx.strokeText(letter, 0, 0);
+        ctx.fillText(letter, 0, 0);
+        ctx.restore();
+        angle += half;
+      }
+    }
+    ctx.restore();
+  }
+
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
     // Workflow steps keep their start order round the ring, so the thread does not cross.
@@ -540,35 +724,7 @@ export function createEngine(
       const size = cm.size * (small ? 0.6 : 0.5);
       at.set(moon.key, { x, y });
       if (linked(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
-      drawBody(
-        (depth >= 0.5 ? near : far).getContext("2d"),
-        {
-          id: moon.key,
-          status: moon.state === "working" ? "working" : "idle",
-          phase: "orbiting",
-          leaveMode: null,
-          x,
-          y,
-          depth,
-          size,
-          alpha: moon.state === "inactive" ? (small ? 0.6 : 0.35) : 1,
-          unfold: 1,
-          spark: 0,
-          trail: [],
-          work: moon.state === "working" ? 1 : 0,
-          spin: time / 900 + i,
-          nudge: 0,
-          flash: 0,
-          flicker: 0,
-          seed: i * 137,
-          tier: tierOf(moon),
-        },
-        moon,
-        time,
-      );
-      // Where it is, so it can leave from there.
-      fx.seen(moon.key, { id: moon.key, phase: "orbiting", x, y, depth, size, alpha: 1, unfold: 1, spark: 0, work: 0, spin: time / 900 + i, nudge: 0, flash: 0, flicker: 0, seed: i * 137, status: "idle", leaveMode: null, tier: tierOf(moon) });
-      targets.push({ node: moon, x, y, reach: size });
+      drawSmall(moon, x, y, depth, size, i, time);
       // Its steps are shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
@@ -627,6 +783,11 @@ export function createEngine(
       cm.alpha *= fx.shown(cm.id, now);
       (node && (tintOf(node) || holds(node, here)) ? own : rest).push(cm);
     }
+    const plan = arrange(now, elapsed);
+    for (const cm of orbitFrame.crew) {
+      const spot = plan?.spots.get(cm.id);
+      if (spot) Object.assign(cm, { x: spot.x, y: spot.y, size: spot.r * SIZE_PER_RADIUS, depth: spot.depth, trail: [] });
+    }
     if (machines.length > 1) cluster([...own, ...rest], byKey, now);
     else if (scene.center && scene.bodies.some((b) => b.step)) line([...own, ...rest], scene.bodies);
     paintFrame(
@@ -654,7 +815,11 @@ export function createEngine(
       // Looking inside a session, the link starts at the figure.
       if (linked(node) && scene.center?.children.some((c) => c.key === node.key))
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
-      drawMoons(cm, node, now);
+      if (!plan) drawMoons(cm, node, now);
+    }
+    if (plan) {
+      drawArranged(plan, now);
+      drawTitles(overlay, plan);
     }
     // Looking inside a session, its steps are bodies themselves.
     drawChain(far.getContext("2d"), scene.bodies, new Map(orbitFrame.crew.map((cm: any) => [cm.id, cm])), now);
@@ -734,7 +899,7 @@ export function createEngine(
       event.clientX - rect.left - view.width / 2,
       event.clientY - rect.top - view.top - view.height / 2,
     );
-    if (scene.center && off < (FIGURE_PX * view.scale) / 3) handlers.onOpen(scene.center);
+    if (scene.center && off < (figurePx * view.scale) / 3) handlers.onOpen(scene.center);
     else handlers.onBackground?.();
   };
   host.addEventListener("pointermove", onMove);
