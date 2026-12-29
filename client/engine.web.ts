@@ -52,6 +52,10 @@ const SMALL_TRIM = 0.85;
 const EDGE_FADE = ["90deg", "180deg"]
   .map((turn) => `linear-gradient(${turn}, transparent, #000 32px, #000 calc(100% - 32px), transparent)`)
   .join(",");
+/** Colours for projects, kept off the ones that mean a state. */
+const NEBULAE = ["160,100,255", "40,200,180", "255,110,170", "90,120,255", "70,180,230", "200,90,210"];
+/** How often the figure turns to the next session waiting for you. */
+const GAZE_MS = 3000;
 /** A lead's shape and its steady glow. */
 const GOLD_RGB = [255, 209, 102];
 /** A phone held upright: a tall stage, so shapes and names stay large enough to tap. */
@@ -185,7 +189,9 @@ export function createEngine(
   let ended: (Ring & { t: number })[] = [];
   let fresh = true;
   /** Everything a pointer can land on, in scene coordinates, from the last frame. */
-  let targets: { node: Node; x: number; y: number; reach: number }[] = [];
+  let targets: { node: Node; x: number; y: number; reach: number; solid: number }[] = [];
+  /** Whether the figure is looking at a session by itself. */
+  let gazing = false;
   const tags = new Map<string, any>();
 
   function resize() {
@@ -685,7 +691,7 @@ export function createEngine(
       if (bodies.has(spot.key)) continue;
       const grow = steps.has(spot.key) ? since(spot.key, time, GROW_MS) : 1;
       drawSmall(spot.node, spot.x, spot.y, spot.depth, spot.r * SIZE_PER_RADIUS * grow, i, time);
-      targets.push({ node: spot.node, x: spot.x, y: spot.y, reach: spot.r * 1.4 });
+      targets.push({ node: spot.node, x: spot.x, y: spot.y, reach: spot.r * 1.4, solid: spot.r });
     }
     for (const [id, ring] of rings) if (!next.has(id)) ended.push({ ...ring, t: time });
     rings = next;
@@ -774,6 +780,71 @@ export function createEngine(
     drawChain(far.getContext("2d"), steps, at, time);
   }
 
+  /** A faint cloud behind each family, in its project's colour. */
+  function drawNebulae(plan: Layout) {
+    const ctx = far.getContext("2d");
+    const middle = middleOf();
+    ctx.save();
+    // Behind what is already painted there.
+    ctx.globalCompositeOperation = "destination-over";
+    for (const body of scene.bodies) {
+      if (!body.project) continue;
+      const family: Node[] = [body];
+      for (let i = 0; i < family.length; i++) family.push(...family[i]!.children);
+      const spots = family.flatMap((node) => plan.spots.get(node.key) ?? []);
+      if (!spots.length) continue;
+      const x = spots.reduce((sum, s) => sum + s.x, 0) / spots.length;
+      const y = spots.reduce((sum, s) => sum + s.y, 0) / spots.length;
+      const radius = Math.max(...spots.map((s) => Math.hypot(s.x - x, s.y - y) + s.r * 3.2));
+      const hash = [...body.project].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
+      const color = NEBULAE[hash % NEBULAE.length];
+      const cloud = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, radius);
+      cloud.addColorStop(0, `rgba(${color},0.24)`);
+      cloud.addColorStop(0.55, `rgba(${color},0.11)`);
+      cloud.addColorStop(1, `rgba(${color},0)`);
+      ctx.fillStyle = cloud;
+      ctx.beginPath();
+      ctx.arc(middle.x + x, middle.y + y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** A light inside a session that grows as its context fills, white and pulsing when nearly full. */
+  function drawCores(ctx: any, time: number) {
+    const middle = middleOf();
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const { node, x, y, solid } of targets) {
+      const { contextUsed, contextMax } = node.info ?? {};
+      // What waits for you has its own light.
+      if (!contextUsed || !contextMax || node.state === "waiting") continue;
+      const full = Math.min(1, contextUsed / contextMax);
+      const hot = full > 0.85;
+      const radius = solid * (0.25 + 0.75 * full);
+      const color = hot ? "255,255,255" : "255,180,110";
+      const strength = (node.state === "inactive" ? 0.35 : 0.85) * (hot ? 0.8 + 0.2 * Math.sin(time / 260) : 1);
+      const core = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, radius);
+      core.addColorStop(0, `rgba(${color},${strength})`);
+      core.addColorStop(1, `rgba(${color},0)`);
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(middle.x + x, middle.y + y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** The figure turns to whoever waits for you, unless the pointer has its attention. */
+  function gaze(time: number) {
+    if (pointer) return;
+    const waiting = targets.filter((t) => t.node.state === "waiting" && t.node.kind !== "subagent");
+    const at = waiting[Math.floor(time / GAZE_MS) % (waiting.length || 1)];
+    if (at) sim.pointer.move(at.x / figurePx, at.y / figurePx);
+    else if (gazing) sim.pointer.leave();
+    gazing = !!at;
+  }
+
   let raf = 0;
   let drawnAt = 0;
   function frame(now: number) {
@@ -848,6 +919,7 @@ export function createEngine(
       null,
       null,
     );
+    if (plan) drawNebulae(plan);
     for (const cm of own.filter((c) => !bare.has(c.id)))
       drawBody((cm.depth >= 0.5 ? near : far).getContext("2d"), cm, byKey.get(cm.id)!, now);
     const overlay = over.getContext("2d");
@@ -857,7 +929,7 @@ export function createEngine(
       if (!node || cm.phase === "leaving") continue;
       // After the clusters have moved it, so sparks aim where it is drawn.
       fx.seen(cm.id, cm);
-      targets.push({ node, x: cm.x, y: cm.y, reach: cm.size });
+      targets.push({ node, x: cm.x, y: cm.y, reach: cm.size, solid: cm.size / SIZE_PER_RADIUS });
       // Looking inside a session, the link starts at the figure.
       if (linked(node) && scene.center?.children.some((c) => c.key === node.key))
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
@@ -879,6 +951,8 @@ export function createEngine(
         overlay.fillText(name.toUpperCase(), middle.x + at.x, middle.y + at.y - at.ry - (small ? 16 : 26));
       });
     }
+    drawCores(overlay, now);
+    gaze(now);
     // What left is still drawn while it dissolves.
     for (const ghost of fx.ghosts(now)) drawCrewmate(overlay, ghost, middle.x, middle.y, COLORS, now);
     fx.draw(overlay, middle, now);

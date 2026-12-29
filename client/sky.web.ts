@@ -14,8 +14,9 @@ const BACKGROUND = [
 const FADE = "linear-gradient(180deg, transparent, #000 36%, #000 calc(100% - 96px), transparent)";
 /** Pixels of sky for every star. */
 const AREA_PER_STAR = 1100;
+const MAX_EARNED = 60;
 
-export function createSky(host: any): () => void {
+export function createSky(host: any): { destroy(): void; earned(count: number): void } {
   const sky = document.createElement("canvas");
   Object.assign(sky.style, {
     position: "absolute",
@@ -35,6 +36,39 @@ export function createSky(host: any): () => void {
   let stars: { x: number; y: number; z: number; p: number }[] = [];
   let raf = 0;
   let drawnAt = 0;
+  let count = 0;
+
+  /** The day's stars, in small groups of three joined by a faint line. */
+  function constellation(now: number) {
+    let seed = 41;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let group = { x: 0, y: 0 };
+    let last: { x: number; y: number } | null = null;
+    for (let i = 0; i < Math.min(count, MAX_EARNED); i++) {
+      if (i % 3 === 0) {
+        group = { x: (0.1 + random() * 0.8) * width, y: (0.4 + random() * 0.45) * height };
+        last = null;
+      }
+      const at = { x: group.x + (random() - 0.5) * 56, y: group.y + (random() - 0.5) * 40 };
+      ctx.globalAlpha = 1;
+      if (last) {
+        ctx.strokeStyle = "rgba(255,209,102,0.09)";
+        ctx.beginPath();
+        ctx.moveTo(last.x, last.y);
+        ctx.lineTo(at.x, at.y);
+        ctx.stroke();
+      }
+      const twinkle = still ? 1 : 0.85 + 0.15 * Math.sin(now / 1400 + i);
+      for (const [radius, alpha] of [[4.5, 0.1], [1.3, 0.55]] as const) {
+        ctx.globalAlpha = alpha * twinkle;
+        ctx.fillStyle = "#ffd166";
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      last = at;
+    }
+  }
 
   function draw(now: number) {
     ctx.clearRect(0, 0, width, height);
@@ -50,6 +84,7 @@ export function createSky(host: any): () => void {
       ctx.arc(x, y, 0.45 + star.z * 1.05, 0, Math.PI * 2);
       ctx.fill();
     }
+    constellation(now);
   }
   function frame(now: number) {
     raf = requestAnimationFrame(frame);
@@ -80,9 +115,16 @@ export function createSky(host: any): () => void {
   observer.observe(sky);
   if (!still) raf = requestAnimationFrame(frame);
 
-  return () => {
-    cancelAnimationFrame(raf);
-    observer.disconnect();
-    sky.remove();
+  return {
+    earned(next: number) {
+      if (next === count) return;
+      count = next;
+      if (width && height) draw(drawnAt);
+    },
+    destroy() {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      sky.remove();
+    },
   };
 }
