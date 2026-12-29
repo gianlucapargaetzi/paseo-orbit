@@ -16,19 +16,26 @@ test("a pull request goes to its branch, its issue's build, or a shape of its ow
     new Map([["ws", { repo: "github.com/me/shop", branch: "feat/x" }]]),
     "h",
   );
-  assert.equal(desk.pull.number, 40);
-  assert.equal(build.pull.number, 34);
+  assert.equal(desk.pulls[0].number, 40);
+  assert.equal(build.pulls[0].number, 34);
   assert.deepEqual(tree.slice(3).map((n) => [n.kind, n.name]), [["pull", "#35 t"]]);
 });
 
 test("a shape with a pull request stays, however quiet", () => {
-  const nodes = [node("a", "a", { state: "inactive", pull: pull(1, "x") }), node("b", "b", { state: "inactive" })];
+  const nodes = [node("a", "a", { state: "inactive", pulls: [pull(1, "x")] }), node("b", "b", { state: "inactive" })];
   assert.deepEqual(dropIdle(onlyActive(nodes, true), 60_000, Date.now()).map((n) => n.key), ["a"]);
 });
 
 test("a merged pull request leaves after its time, with a shape made only for it", () => {
   const done = { ...pull(1, "x"), state: "merged", doneAt: 1000 };
-  const nodes = [node("a", "a", { pull: done }), node("p", "p", { kind: "pull", pull: done })];
+  const nodes = [node("a", "a", { pulls: [done] }), node("p", "p", { kind: "pull", pulls: [done] })];
   assert.equal(dropDonePulls(nodes, 60_000, 2000).length, 2);
-  assert.deepEqual(dropDonePulls(nodes, 60_000, 90_000).map((n) => [n.key, n.pull]), [["a", undefined]]);
+  assert.deepEqual(dropDonePulls(nodes, 60_000, 90_000).map((n) => [n.key, n.pulls]), [["a", undefined]]);
+});
+
+test("whoever opened it holds it, before branch and name, and may hold several", () => {
+  const maker = node("m", "something else", { created: ["u34", "u35"] });
+  const tree = attachPulls([node("b", "Build #31", { project: "shop" }), maker], [pull(34, "fix/31-save"), pull(35, "feat/y")], new Map(), "h");
+  assert.deepEqual(maker.pulls.map((p: any) => p.number), [34, 35]);
+  assert.equal(tree.length, 2);
 });

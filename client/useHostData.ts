@@ -2,6 +2,8 @@ import { getPaseoClient, useHosts, usePaseo, useRpc } from "@getpaseo/plugin/cli
 import { useEffect, useRef, useState } from "react";
 import { pullsRpc } from "../shared/pulls";
 import { subagentsRpc } from "../shared/subagents";
+import { createdBy } from "../shared/created";
+import { remember } from "./opened";
 import { serviceOf, servicesInUse, type ToolCall } from "./tools";
 import { type HostData, workflowSteps, PARENT_HOST_LABEL, PARENT_LABEL, LINK_HOST_LABEL, LINK_LABEL, ROLE_LABEL, type Session } from "./model";
 
@@ -11,6 +13,7 @@ type Watch = {
   updatedAt: string;
   calls: Map<string, { label: string; running: boolean; recent: boolean }>;
   tools: Map<string, ToolCall>;
+  opened: Set<string>;
   stop?: () => void;
 };
 
@@ -49,6 +52,7 @@ export function useHostData(screenHost: string): HostsState {
     const watches = new Map<string, Watch>();
 
     const note = (watch: Watch, item: any, live = false) => {
+      for (const url of createdBy(item)) watch.opened.add(url);
       const service = item?.type === "tool_call" ? serviceOf(item.name) : null;
       if (service) {
         const running = item.status === "running";
@@ -74,7 +78,7 @@ export function useHostData(screenHost: string): HostsState {
     const follow = async (key: string, client: Pick<typeof paseo, "agents">, agent: any) => {
       let watch = watches.get(key);
       if (!watch) {
-        watch = { updatedAt: "", calls: new Map(), tools: new Map() };
+        watch = { updatedAt: "", calls: new Map(), tools: new Map(), opened: new Set() };
         watches.set(key, watch);
       }
       const current = watch;
@@ -102,13 +106,14 @@ export function useHostData(screenHost: string): HostsState {
       ]);
       // The daemon's own list is complete; only this host's plugin can ask for it.
       const loaded = (agents as any[]).map((e) => e.agent).filter((a) => !a.archivedAt && a.status !== "closed");
-      const exact =
+      const asked =
         serverId === screenHost
           ? await ask.current({ agentIds: loaded.map((a) => a.id) }).then(
-              (result) => result.agents,
+              (result) => result,
               () => null,
             )
           : null;
+      const exact = asked?.agents;
       const sessions: Session[] = [];
       for (const { agent: a } of agents as any[]) {
         if (a.archivedAt) continue;
@@ -136,6 +141,12 @@ export function useHostData(screenHost: string): HostsState {
           parentHost: a.labels?.[PARENT_HOST_LABEL] ?? a.labels?.[LINK_HOST_LABEL] ?? null,
           role: a.labels?.[ROLE_LABEL] ?? null,
           tasks,
+          // What it ran, what its subagents ran, and what the helper read from its workflows.
+          created: remember(key, [
+            ...(watches.get(key)?.opened ?? []),
+            ...(asked?.created[a.id] ?? []),
+            ...(Array.isArray(a.metadata?.["orbit.pulls"]) ? (a.metadata["orbit.pulls"] as string[]) : []),
+          ]),
           tools: servicesInUse(watches.get(key)?.tools.values() ?? [], a.status === "running", Date.now()),
           subagents: [
             ...(exact?.[a.id] ??

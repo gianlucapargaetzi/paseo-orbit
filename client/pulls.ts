@@ -7,8 +7,8 @@ export type Checkout = { repo: string; branch: string };
 const nameOf = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
 /**
- * Hangs each pull request on the shape that stands for it, and gives one of its own to each that
- * has none. In order: the workspace with its branch checked out; the session or workspace named
+ * Hangs each pull request on the shape that stands for it, and lets the others stand alone. In
+ * order: the session that opened it; the workspace with its branch checked out; the session or workspace named
  * after it (`PR #12: …`) or after the issue its branch names (`Build #31`, `#31 …`).
  * `checkouts` is keyed by the workspace's node key.
  */
@@ -30,6 +30,7 @@ export function attachPulls(
     const issue = /(?:^|\/)(\d+)-/.exec(pull.branch)?.[1];
     const named = new RegExp(`^(PR #${pull.number}\\b${issue ? `|(Build )?#${issue}\\b` : ""})`);
     const found =
+      nodes.find((node) => node.created?.includes(pull.url)) ??
       nodes.find((node) => {
         const at = checkouts.get(node.place ?? node.key);
         return at?.repo === pull.repo && at.branch === pull.branch && !["main", "master"].includes(at.branch);
@@ -37,7 +38,7 @@ export function attachPulls(
     // A workspace with one session is drawn as that session.
     const sessions = found?.kind === "workspace" ? found.children.filter((c) => c.kind === "session") : [];
     const target = sessions.length === 1 ? sessions[0]! : found;
-    if (target && !target.pull) target.pull = pull;
+    if (target) target.pulls = [...(target.pulls ?? []), pull];
     else
       own.push({
         key: `pull:${pull.url}`,
@@ -46,7 +47,7 @@ export function attachPulls(
         state: "inactive",
         role: null,
         project,
-        pull,
+        pulls: [pull],
         host: null,
         open: { serverId: screenHost },
         children: [],

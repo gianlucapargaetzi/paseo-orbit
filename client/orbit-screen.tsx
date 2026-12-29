@@ -19,6 +19,7 @@ import {
 } from "./model";
 import { useOrbitSettings } from "./settings";
 import { useHostData } from "./useHostData";
+import { starsToday } from "./day";
 
 export function OrbitScreen({ navigation, host, params, theme, layout }: PluginScreenProps) {
   return (
@@ -83,17 +84,20 @@ function Orbit({
   const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);
   const path = pathTo(tree, focus === undefined ? (findDirector(tree)?.key ?? null) : focus);
   const center = path[path.length - 1] ?? null;
+  // Today's constellation, counted from the whole tree like in the sidebar.
+  const stars = useMemo(() => starsToday(buildTree(hosts, screenHost)), [hosts, screenHost]);
   const scene = useMemo(() => {
     const bodies = center ? center.children : tree;
     return {
       bodies,
       center,
       settings,
+      stars,
       busy: center
         ? center.state === "working"
         : bodies.some((b) => b.state === "working"),
     };
-  }, [tree, center, settings]);
+  }, [tree, center, settings, stars]);
 
   const openTarget = ({ serverId, agentId, workspaceId }: Target) => {
     if (agentId) nav.current?.openAgent({ agentId, serverId });
@@ -164,7 +168,7 @@ function Orbit({
     .join(" · ");
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#05070d" }}>
+    <View style={{ flex: 1, backgroundColor: "#060a1c" }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12, alignItems: "center" }}>
         <Chip title="All" active={!center} onPress={() => setFocus(null)} />
         {path.map((node) => (

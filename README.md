@@ -41,7 +41,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Projects**: a faint colour cloud lies behind each family, one colour per Paseo project. With more than six projects some share a colour.
 - **Context**: a light inside each session grows as its context fills, and pulses white above 85%.
 - **Waiting**: the figure turns to the session waiting for you, one after another when there are several.
-- **Today's stars**: in the sidebar, each session that finishes a task while Paseo is open leaves a small gold star until the day ends.
+- **Today's stars**: on the night sky behind both views, each session that finishes a task while Paseo is open leaves a small gold star until the day ends.
 - **External tools**: while a session calls a connector or MCP server, or searches or reads the web, a violet satellite curls out of it, with points running from the session to it, and curls back a few seconds after. Paseo's own tools and command line programs are not shown, nor are calls made by subagents or workflow steps. State is read every 2.5 seconds, so it can show that late.
 - **Idle**: a session idle for an hour (Settings, "Hide when idle for") leaves the orbit and comes back once it works again, as after your next message. Ones with an unread answer, a role title, or something running under them stay.
 - **Orange** working, **green** an unread answer, **red** waiting for your permission or failed, **blue** idle, faint not active.
@@ -60,7 +60,7 @@ Settings > Plugins > paseo-orbit:
 - **One orbit per machine**: a cluster per host instead of one orbit.
 - **Event sparks**: a spark out when a session starts working, back when it finishes, a burst when it needs you; arrivals appear where their spark lands, departures dissolve.
 - **Activity flicker**: a soft flash when a session's activity or context changes.
-- **Pull requests**: a diamond with the number, green open, purple merged, red closed, with a dot for the checks. It sits on the session with the branch or the issue's build, else on a shape of its own, and bursts when it merges. Merged and closed ones stay for an hour (Settings, "Keep merged pull requests for"), then dissolve. Also box builds, as long as this host has a checkout of the repository.
+- **Pull requests**: a diamond with the number, green open, purple merged, red closed, with a dot for the checks. It sits on the session that opened it (seen in what it, its subagents or its workflow ran), else the one with the branch or the issue's build, else it swirls on its own between the shapes (repository and title on hover, a click opens GitHub), and bursts when it merges. Merged and closed ones stay for an hour (Settings, "Keep merged pull requests for"), then dissolve. Also box builds, as long as this host has a checkout of the repository.
 - **Shown on hover**: model, context used, time since start, time since your last message, cost.
 
 ## Phone

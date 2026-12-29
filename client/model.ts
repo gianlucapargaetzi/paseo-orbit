@@ -36,6 +36,8 @@ export type Session = {
   tasks?: { id: string; label: string }[];
   /** External services it is calling right now, by name. */
   tools?: string[];
+  /** Addresses of the pull requests it opened. */
+  created?: string[];
   /** Paseo marks it finished and not yet looked at. */
   unread?: boolean;
   info?: Info;
@@ -89,7 +91,8 @@ export type Target = { serverId: string; agentId?: string; workspaceId?: string 
 export type Node = {
   key: string;
   info?: Info;
-  pull?: Pull;
+  pulls?: Pull[];
+  created?: string[];
   /** The name of the host it runs on, the screen's own included. */
   machine?: string;
   name: string;
@@ -197,6 +200,7 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
           unread: s.unread,
           tools: s.tools,
           info: s.info,
+          created: s.created,
           machine: host.label,
           place: only ? workspace : undefined,
           role: s.role,
@@ -361,9 +365,9 @@ export function findDirector(nodes: readonly Node[]): Node | null {
 /** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
 export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): Node[] {
   return nodes.flatMap((node) => {
-    const over = node.pull?.doneAt !== undefined && now - node.pull.doneAt >= ms;
-    if (over && node.kind === "pull") return [];
-    return [{ ...node, ...(over ? { pull: undefined } : {}), children: dropDonePulls(node.children, ms, now) }];
+    const kept = node.pulls?.filter((pull) => pull.doneAt === undefined || now - pull.doneAt < ms);
+    if (node.kind === "pull" && !kept?.length) return [];
+    return [{ ...node, pulls: kept?.length ? kept : undefined, children: dropDonePulls(node.children, ms, now) }];
   });
 }
 
@@ -402,7 +406,7 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
         node.badge ||
         node.going ||
         node.unread ||
-        node.pull ||
+        node.pulls ||
         node.children.some((child) => !kept(child)),
     );
 }
@@ -421,7 +425,7 @@ export function dropIdle(nodes: readonly Node[], ms: number, now: number): Node[
   return nodes.flatMap((node) => {
     if (node.kind !== "session" && node.kind !== "workspace") return [node];
     const children = dropIdle(node.children, ms, now);
-    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pull;
+    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pulls;
     // A workspace says nothing about its age, so an idle one without sessions goes at once.
     const old = node.kind === "workspace" || now - lastActive(node) >= ms;
     if (resting && old && !children.some((c) => c.kind === "session" || c.state === "working")) return [];

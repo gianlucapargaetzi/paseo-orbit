@@ -10,5 +10,7 @@ export const subagentsRpc = defineRpc({
       z.string(),
       z.array(z.object({ id: z.string(), label: z.string(), running: z.boolean() })),
     ),
+    /** The pull requests each agent or one of its subagents opened. */
+    created: z.record(z.string(), z.array(z.string())),
   }),
 });
