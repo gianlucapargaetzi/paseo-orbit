@@ -60,7 +60,7 @@ Settings > Plugins > paseo-orbit:
 - **One orbit per machine**: a cluster per host instead of one orbit.
 - **Event sparks**: a spark out when a session starts working, back when it finishes, a burst when it needs you; arrivals appear where their spark lands, departures dissolve.
 - **Activity flicker**: a soft flash when a session's activity or context changes.
-- **Pull requests**: a diamond with the number, green open, purple merged, red closed, with a dot for the checks. It sits on the session that opened it (seen in what it, its subagents or its workflow ran), else the one with the branch or the issue's build, else it swirls on its own between the shapes (repository and title on hover, a click opens GitHub), and bursts when it merges. Merged and closed ones stay for an hour (Settings, "Keep merged pull requests for"), then dissolve. Also box builds, as long as this host has a checkout of the repository.
+- **Pull requests**: a diamond with the number, green open, purple merged, red closed, with a dot for the checks. It sits on the session that opened it (seen in what it, its subagents or its workflow ran), else the one with the branch or the issue's build, else it swirls on its own between the shapes (repository and title on hover), and bursts when it merges. A click on a diamond opens it on GitHub. Merged and closed ones stay for an hour, then dissolve (Settings, "Keep merged pull requests for"; "Only the animation" takes them off right after the burst). Also box builds, as long as this host has a checkout of the repository.
 - **Shown on hover**: model, context used, time since start, time since your last message, cost.
 
 ## Phone

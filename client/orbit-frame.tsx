@@ -1,4 +1,5 @@
 // The orbit in the phone app, which has no canvas of its own.
+import { openExternalUrl } from "@getpaseo/plugin/client";
 import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Text } from "react-native";
@@ -32,6 +33,7 @@ export function OrbitFrame(props: {
           if (message?.type === "ready") setReady(true);
           if (message?.type === "drill") props.onDrill(message.key);
           if (message?.type === "open") props.onOpen(message.key);
+          if (message?.type === "pull") void openExternalUrl(String(message.url));
         }}
       />
     </>

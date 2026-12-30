@@ -1,4 +1,4 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { AgentCard, EmptyCard } from "./agent-card";
@@ -78,7 +78,7 @@ function Orbit({
     [hosts, screenHost],
   );
   const fresh = useMemo(
-    () => dropIdle(dropDonePulls(all, Number(settings.keepMerged) * 60_000, Date.now()), Number(settings.hideIdle) * 60_000, Date.now()),
+    () => dropIdle(dropDonePulls(all, (Number(settings.keepMerged) || 3) * 60_000, Date.now()), Number(settings.hideIdle) * 60_000, Date.now()),
     [all, settings.hideIdle, settings.keepMerged],
   );
   const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);
@@ -130,6 +130,7 @@ function Orbit({
     if (framed) return;
     engine.current = createEngine(view.current, {
       onDrill: setFocus,
+      onPull: (url) => void openExternalUrl(url),
       onOpen: (node) => opener.current(node),
       onBackground: () => setClosing(true),
       tapOpens: compact,
