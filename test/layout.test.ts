@@ -122,3 +122,15 @@ test("all that circles a body divides the circle evenly, what is drawn elsewhere
   const angle = (key: string) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x);
   assert.ok(Math.abs(angle("s/b") - angle("s/a") - Math.PI / 2) < 1e-6);
 });
+
+test("a run's steps circle their session and keep together", () => {
+  const body = node("s", [step("s/a", "run"), step("s/b", "run")]);
+  const angles = (now: number) => {
+    const { spots } = at("full", now, [body]);
+    const centre = spots.get("s")!;
+    return ["s/a", "s/b"].map((key) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x));
+  };
+  const [before, after] = [angles(0), angles(3500)];
+  assert.ok(Math.abs(after[0]! - before[0]! - 1) < 1e-6);
+  assert.ok(Math.abs(after[1]! - after[0]! - (before[1]! - before[0]!)) < 1e-6);
+});

@@ -74,6 +74,9 @@ export const leavesOf = (node: Node) =>
     .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
     .slice(0, PLACES);
 
+/** Where the `i`th step of a run is: one place after another from the top, the whole row circling. */
+export const stepAngle = (i: number, now: number) => now / 3500 - TAU / 4 + (i * TAU) / PLACES;
+
 export const titleText = (name: string) =>
   (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
 
@@ -196,8 +199,8 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     });
     for (const run of shape.runs) {
       const steps = run.steps.map((node, i) => {
-        // Fixed places, clockwise from the top, so steps appear one after another.
-        const a = -TAU / 4 + (i * TAU) / PLACES;
+        // Places next to each other, so steps appear one after another.
+        const a = stepAngle(i, now);
         return { ...place(node, x + Math.cos(a) * run.radius, y + Math.sin(a) * run.radius, step, a), angle: a };
       });
       out.runs.push({ id: `${shape.node.key}|${run.run}`, run: run.run, owner: shape.node.key, x, y, radius: run.radius, steps });

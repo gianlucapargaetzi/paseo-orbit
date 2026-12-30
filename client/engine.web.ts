@@ -8,7 +8,7 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites } from "./satellites.web";
 import { details } from "./hover";
-import { layout, type Layout, type Memory, around, leavesOf } from "./layout";
+import { layout, type Layout, type Memory, around, leavesOf, stepAngle } from "./layout";
 import { chain, hasSteps, seats, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -389,8 +389,10 @@ export function createEngine(
   const see = (pull: Pull, time: number) => seePull(pull, time, settings.keepMerged === "0");
 
   /** A diamond beside whoever's branch it is: the colour is its state, the dot its checks. */
-  function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number) {
-    const color = PULL_COLORS[pull.state] ?? "#3fb950";
+  function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number, outward?: number) {
+    // Checks matter until it is merged or closed: while open they are its colour.
+    const open = pull.state === "open" || pull.state === "draft";
+    const color = (open ? CHECK_COLORS[pull.checks] : undefined) ?? PULL_COLORS[pull.state] ?? "#3fb950";
     const px = x + reach * 0.55 + 8;
     const py = y - reach * 0.55;
     const r = 7 / view.scale;
@@ -431,17 +433,15 @@ export function createEngine(
     ctx.font = `600 ${11 / view.scale}px system-ui`;
     ctx.textAlign = "left";
     const label = `#${pull.number ?? "?"}`;
-    ctx.fillText(label, px + size + 3, py + 4);
-    if (pull.url)
-      pullHits.push({ left: px - 12 / view.scale, right: px + size + ctx.measureText(label).width + 16 / view.scale, y: py, url: pull.url });
-    // Checks matter until it is merged or closed.
-    const check = pull.state === "open" || pull.state === "draft" ? CHECK_COLORS[pull.checks] : undefined;
-    if (check) {
-      ctx.fillStyle = check;
-      ctx.beginPath();
-      ctx.arc(px + size + 8 + ctx.measureText(label).width, py, 3.2 / view.scale, 0, Math.PI * 2);
-      ctx.fill();
+    // On a circle the number stands outside it, clear of the neighbours in the row.
+    if (outward === undefined) ctx.fillText(label, px + size + 3, py + 4);
+    else {
+      const far = 17 / view.scale;
+      ctx.textAlign = "center";
+      ctx.fillText(label, px + Math.cos(outward) * far * 1.3, py + Math.sin(outward) * far + 4 / view.scale);
     }
+    if (pull.url)
+      pullHits.push({ left: px - 12 / view.scale, right: px + size + ctx.measureText(label).width + 6 / view.scale, y: py, url: pull.url });
     ctx.restore();
   }
 
@@ -493,7 +493,9 @@ export function createEngine(
   function crowd(node: Node | null | undefined, moons: number, time: number) {
     const pulls = settings.pullRequests ? shownPulls(node?.pulls, time) : [];
     const services = settings.tools ? (node?.tools ?? []) : [];
-    return { pulls, services, moons, total: moons + pulls.length + services.length };
+    // With a run's circle there, they ride on it and take no place among the rest.
+    const onRun = pulls.length > 0 && !!node?.children.some((child) => child.step);
+    return { pulls, services, moons, onRun, total: moons + (onRun ? 0 : pulls.length) + services.length };
   }
   const extraOf = (node: Node, time: number) => crowd(node, 0, time).total;
 
@@ -501,8 +503,13 @@ export function createEngine(
    * A shape's pull requests circling it. `inner` is how far out its own circles reach, so the
    * diamonds pass outside them.
    */
-  function circling(round: ReturnType<typeof crowd>, x: number, y: number, inner: number, time: number, pace: number) {
+  function circling(round: ReturnType<typeof crowd>, x: number, y: number, inner: number, time: number, pace: number, run?: Layout["runs"][number]) {
     return round.pulls.map((pull, i) => {
+      // On its run's circle, next in the row behind the last step.
+      if (run) {
+        const angle = stepAngle(run.steps.length + i, time);
+        return { pull, x: x + Math.cos(angle) * run.radius, y: y + Math.sin(angle) * run.radius, outward: angle };
+      }
       const angle = around(round.moons + i, round.total, time, pace);
       const radius = inner + 16 / view.scale;
       return { pull, x: x + Math.cos(angle) * radius, y: y + Math.sin(angle) * radius };
@@ -832,11 +839,11 @@ export function createEngine(
       if (p < 1) drawBud(x, y, Math.sin(p * Math.PI));
       return { key: step.key, x, y, grow: i ? 0.3 + 0.7 * spring(p) : spring(p) };
     });
-    drawCircle(run.x, run.y, run.radius, drawn + (1 - drawn) * easeBoth(part(m, 0.85, 1)));
+    drawCircle(run.x, run.y, run.radius, drawn + (1 - drawn) * easeBoth(part(m, 0.85, 1)), first.angle);
     return at;
   }
 
-  function drawCircle(x: number, y: number, radius: number, sweep: number) {
+  function drawCircle(x: number, y: number, radius: number, sweep: number, from = -Math.PI / 2) {
     if (sweep <= 0) return;
     const ctx = far.getContext("2d");
     const middle = middleOf();
@@ -845,7 +852,7 @@ export function createEngine(
     ctx.globalAlpha = 0.4;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(middle.x + x, middle.y + y, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, sweep));
+    ctx.arc(middle.x + x, middle.y + y, radius, from, from + Math.PI * 2 * Math.min(1, sweep));
     ctx.stroke();
     ctx.restore();
   }
@@ -1221,25 +1228,25 @@ export function createEngine(
       // Looking inside a session, it is the figure.
       if (scene.center?.tools?.length) {
         const round = crowd(scene.center, 0, now);
-        anchors.push({ key: scene.center.key, x: 0, y: 0, radius: figurePx * FIGURE_REACH + 18, services: round.services, first: round.pulls.length, total: round.total, pace });
+        anchors.push({ key: scene.center.key, x: 0, y: 0, radius: figurePx * FIGURE_REACH + 18, services: round.services, first: round.total - round.services.length, total: round.total, pace });
       }
     }
     satellites.draw(overlay, anchors, middle, now, small ? 6 : 8, small ? undefined : 11 / view.scale);
     // On every shape that has one, also a session circling its lead, and on the figure.
     const done = new Map<string, { x: number; y: number; color: string }>();
     if (settings.pullRequests) {
-      const show = (pull: Pull, x: number, y: number) => {
+      const show = (pull: Pull, x: number, y: number, outward?: number) => {
         // drawPull puts the diamond beside a shape: here the place is already the diamond's.
-        drawPull(overlay, pull, x - 8, y, 0, now);
+        drawPull(overlay, pull, x - 8, y, 0, now, outward);
         if (pull.state === "merged" || pull.state === "closed")
           done.set(pull.url ?? String(pull.number), { x, y, color: PULL_COLORS[pull.state]! });
       };
       for (const { node, x, y, reach } of targets)
         if (node.kind !== "pull")
-          for (const spot of circling(crowd(node, moonsOf(node), now), middle.x + x, middle.y + y, outerOf(node.key, reach * 0.55), now, pace))
-            show(spot.pull, spot.x, spot.y);
+          for (const spot of circling(crowd(node, moonsOf(node), now), middle.x + x, middle.y + y, outerOf(node.key, reach * 0.55), now, pace, plan?.runs.findLast((run) => run.owner === node.key)))
+            show(spot.pull, spot.x, spot.y, "outward" in spot ? spot.outward : undefined);
       for (const spot of circling(crowd(scene.center, 0, now), middle.x, middle.y, figurePx * FIGURE_REACH, now, pace))
-        show(spot.pull, spot.x, spot.y);
+        show(spot.pull, spot.x, spot.y, "outward" in spot ? spot.outward : undefined);
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
