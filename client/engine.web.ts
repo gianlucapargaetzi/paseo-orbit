@@ -499,6 +499,16 @@ export function createEngine(
   }
   const extraOf = (node: Node, time: number) => crowd(node, 0, time).total;
 
+  /** How far out a shape's pull requests and services reach, so that the next keeps clear. */
+  function outerReach(node: Node, own: number, run: number, time: number) {
+    const { pulls, services } = crowd(node, 0, time);
+    const reach = own * SIZE_PER_RADIUS;
+    // A diamond with its number beside it takes about as much again as the way out to it.
+    const diamonds = !pulls.length ? 0 : (run || Math.max(reach * 0.55, run) + 16 / view.scale) + 18 / view.scale;
+    const satellites = !services.length ? 0 : Math.max(reach + 14, run + 12) + 10;
+    return Math.max(diamonds, satellites);
+  }
+
   /**
    * A shape's pull requests circling it. `inner` is how far out its own circles reach, so the
    * diamonds pass outside them.
@@ -793,6 +803,7 @@ export function createEngine(
       now: time,
       memory,
       extra: (node) => extraOf(node, time),
+      outer: (node, own, run) => outerReach(node, own, run, time),
       ease: 1 - Math.exp(-elapsed / GLIDE_MS),
     });
   }

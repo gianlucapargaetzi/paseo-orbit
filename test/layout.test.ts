@@ -134,3 +134,13 @@ test("a run's steps circle their session and keep together", () => {
   assert.ok(Math.abs(after[0]! - before[0]! - 1) < 1e-6);
   assert.ok(Math.abs(after[1]! - after[0]! - (before[1]! - before[0]!)) < 1e-6);
 });
+
+test("sessions keep as far apart as what circles them reaches", () => {
+  const family = () => [node("lead", [node("child")])];
+  const outer = () => 60;
+  for (const now of [0, 5000, 20_000]) {
+    const { spots } = layout(family(), { ...boxes.full, robot: 60, textSize: 12, textWidth, now, outer });
+    const [a, b] = [spots.get("lead")!, spots.get("child")!];
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 120, `at ${now}: ${Math.hypot(a.x - b.x, a.y - b.y)}`);
+  }
+});

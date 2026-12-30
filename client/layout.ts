@@ -42,6 +42,8 @@ export type Input = {
   memory?: Memory;
   /** How many circle a body that are not among its children: pull requests and services. */
   extra?(node: Node): number;
+  /** How far out those reach, for a body of radius `own` whose runs reach `run`; 0 without any. */
+  outer?(node: Node, own: number, run: number): number;
   /** 0..1: how far to move towards a new size in this frame. */
   ease?: number;
 };
@@ -104,7 +106,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
     steps: steps.slice(-PLACES),
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
-  const local = outer ? outer + step : own;
+  const local = Math.max(outer ? outer + step : own, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0) ?? 0);
   if (!kids.length) return { node, own, leaves, leafRing, runs, kids, orbit: 0, shift: 0, r: local };
 
   const inner = local + u;
