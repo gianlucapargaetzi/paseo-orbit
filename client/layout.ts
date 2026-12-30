@@ -40,6 +40,8 @@ export type Input = {
   /** Below 1 sessions are drawn smaller in the same places, which leaves what circles them more air. */
   trim?: number;
   memory?: Memory;
+  /** How many circle a body that are not among its children: pull requests and services. */
+  extra?(node: Node): number;
   /** 0..1: how far to move towards a new size in this frame. */
   ease?: number;
 };
@@ -59,6 +61,19 @@ type Shape = {
   r: number;
 };
 
+/**
+ * Where the `i`th of `total` circling one shape is: evenly round, all at one pace. Workflow
+ * steps are not among them, they keep together on their own circle.
+ */
+export const around = (i: number, total: number, now: number, pace = 3500) => now / pace + (i / total) * TAU;
+
+/** The subagents and tasks that circle a body. */
+export const leavesOf = (node: Node) =>
+  node.children
+    .filter((c) => !isGroup(c) && !c.step)
+    .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
+    .slice(0, PLACES);
+
 export const titleText = (name: string) =>
   (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
 
@@ -75,10 +90,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   const lead = depth === 0 && kids.length > 0;
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
-  const leaves = node.children
-    .filter((c) => !isGroup(c) && !c.step)
-    .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
-    .slice(0, PLACES);
+  const leaves = leavesOf(node);
   const grouped = new Map<string, Node[]>();
   for (const child of node.children)
     if (child.step) grouped.set(child.run ?? "", [...(grouped.get(child.run ?? "") ?? []), child]);
@@ -179,7 +191,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle) : null;
     const step = target.unit * k * SIZE.step;
     shape.leaves.forEach((leaf, i) => {
-      const a = now / 3500 + i * Math.min(0.55, TAU / shape.leaves.length);
+      const a = around(i, shape.leaves.length + (input.extra?.(shape.node) ?? 0), now);
       place(leaf, x + Math.cos(a) * shape.leafRing, y + Math.sin(a) * shape.leafRing, step, a);
     });
     for (const run of shape.runs) {

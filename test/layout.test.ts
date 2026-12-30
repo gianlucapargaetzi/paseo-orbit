@@ -113,3 +113,12 @@ test("grown shapes are larger and keep off the figure", () => {
     assert.ok(Math.hypot(spot.x, spot.y) >= 60, key);
   }
 });
+
+test("all that circles a body divides the circle evenly, what is drawn elsewhere included", () => {
+  const body = node("s", [node("s/a", [], "subagent"), node("s/b", [], "task"), step("s/w", "run")]);
+  // Two more circle it without being nodes: say a pull request and a service.
+  const { spots } = layout([body], { ...boxes.full, robot: 60, textSize: 12, textWidth, now: 0, extra: () => 2 });
+  const centre = spots.get("s")!;
+  const angle = (key: string) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x);
+  assert.ok(Math.abs(angle("s/b") - angle("s/a") - Math.PI / 2) < 1e-6);
+});

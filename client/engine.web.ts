@@ -8,7 +8,7 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites } from "./satellites.web";
 import { details } from "./hover";
-import { layout, type Layout, type Memory } from "./layout";
+import { layout, type Layout, type Memory, around, leavesOf } from "./layout";
 import { chain, hasSteps, seats, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -477,14 +477,41 @@ export function createEngine(
   }
 
   /** A session's pull requests stand under each other; open ones first, and no more than four. */
-  function stack(pulls: readonly Pull[] | undefined, time: number) {
+  /** The pull requests a shape shows. */
+  function shownPulls(pulls: readonly Pull[] | undefined, time: number) {
     const open = (p: Pull) => Number(p.state === "open" || p.state === "draft");
     return (pulls ?? [])
       .filter((pull) => see(pull, time).visible)
       .sort((a, b) => open(b) - open(a) || (b.number ?? 0) - (a.number ?? 0))
-      .slice(0, 4)
-      .map((pull, i) => ({ pull, dy: (i * 17) / view.scale }));
+      .slice(0, 4);
   }
+
+  /**
+   * Who circles a shape, so that all share the circle evenly: its subagents and tasks first
+   * (`moons` of them), then its pull requests, then its services.
+   */
+  function crowd(node: Node | null | undefined, moons: number, time: number) {
+    const pulls = settings.pullRequests ? shownPulls(node?.pulls, time) : [];
+    const services = settings.tools ? (node?.tools ?? []) : [];
+    return { pulls, services, moons, total: moons + pulls.length + services.length };
+  }
+  const extraOf = (node: Node, time: number) => crowd(node, 0, time).total;
+
+  /**
+   * A shape's pull requests circling it. `inner` is how far out its own circles reach, so the
+   * diamonds pass outside them.
+   */
+  function circling(round: ReturnType<typeof crowd>, x: number, y: number, inner: number, time: number, pace: number) {
+    return round.pulls.map((pull, i) => {
+      const angle = around(round.moons + i, round.total, time, pace);
+      const radius = inner + 16 / view.scale;
+      return { pull, x: x + Math.cos(angle) * radius, y: y + Math.sin(angle) * radius };
+    });
+  }
+
+  /** How far out a shape's circles of steps reach, and at least `reach`. */
+  const outerOf = (key: string, reach: number) =>
+    Math.max(reach, ...[...rings.values()].filter((ring) => ring.owner === key).map((ring) => ring.radius));
 
   let machines: string[] = [];
   /** The middle and size of one machine's orbit, around the figure. */
@@ -758,6 +785,7 @@ export function createEngine(
       textWidth: (text) => ruler.measureText(text).width + text.length,
       now: time,
       memory,
+      extra: (node) => extraOf(node, time),
       ease: 1 - Math.exp(-elapsed / GLIDE_MS),
     });
   }
@@ -948,9 +976,11 @@ export function createEngine(
       .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"));
     const moons = [...others.slice(0, MAX_MOONS - steps.length), ...steps];
     const angles = seats(moons, MOON_GAP);
+    const more = extraOf(node, time);
     const at = new Map<string, { x: number; y: number }>();
     moons.forEach((moon, i) => {
-      const angle = time / 2200 + angles[i]!;
+      // Steps keep together; without any, all that circle the shape share it evenly.
+      const angle = steps.length ? time / 2200 + angles[i]! : around(i, moons.length + more, time, 2200);
       // A session with steps under it sits further out, to leave room for its own ring.
       const out = hasSteps(moon) ? 1.7 : 1;
       let x = cm.x + Math.cos(angle) * cm.size * 1.25 * out;
@@ -1047,7 +1077,7 @@ export function createEngine(
       // Wider than the shape, so that none drifts close enough to look like its own.
       ...targets.map(({ x, y, reach }) => ({ x, y, r: reach * 1.8 + 8 * unit })),
       // The diamonds sessions hold.
-      ...targets.flatMap((t) => stack(t.node.pulls, now).map(({ dy }) => ({ x: t.x + t.reach * 0.55 + 8 + LOOSE_OFFSET * unit, y: t.y - t.reach * 0.55 + dy, r: LOOSE_REACH * unit }))),
+      ...targets.filter((t) => t.node.kind !== "pull" && t.node.pulls?.length).map((t) => ({ x: t.x, y: t.y, r: outerOf(t.node.key, t.reach * 0.55) + 16 * unit + LOOSE_REACH * unit })),
     ];
     // Inside the faded edge.
     const room = { halfWidth: (view.width / 2 - 24) * unit, halfHeight: (full.height / 2 - 24) * unit, obstacles, reach: LOOSE_REACH * unit, speed: LOOSE_SPEED * unit };
@@ -1178,30 +1208,38 @@ export function createEngine(
     fx.draw(overlay, middle, now);
     // External services circle whoever is calling them, outside its own circles.
     const anchors: Anchor[] = [];
+    // The same pace as the moons they share a circle with.
+    const pace = plan ? 3500 : 2200;
+    const moonsOf = (node: Node) => (plan ? leavesOf(node).length : Math.min(MAX_MOONS, node.children.length));
     if (settings.tools) {
       for (const { node, x, y, reach } of targets) {
         if (!node.tools?.length) continue;
         const outer = Math.max(0, ...(plan?.runs ?? []).filter((r) => r.owner === node.key).map((r) => r.radius));
-        anchors.push({ key: node.key, x, y, radius: Math.max(reach + 14, outer + 12), services: node.tools });
+        const round = crowd(node, moonsOf(node), now);
+        anchors.push({ key: node.key, x, y, radius: Math.max(reach + 14, outer + 12), services: round.services, first: round.total - round.services.length, total: round.total, pace });
       }
       // Looking inside a session, it is the figure.
-      if (scene.center?.tools?.length)
-        anchors.push({ key: scene.center.key, x: 0, y: 0, radius: figurePx * FIGURE_REACH + 18, services: scene.center.tools });
+      if (scene.center?.tools?.length) {
+        const round = crowd(scene.center, 0, now);
+        anchors.push({ key: scene.center.key, x: 0, y: 0, radius: figurePx * FIGURE_REACH + 18, services: round.services, first: round.pulls.length, total: round.total, pace });
+      }
     }
     satellites.draw(overlay, anchors, middle, now, small ? 6 : 8, small ? undefined : 11 / view.scale);
     // On every shape that has one, also a session circling its lead, and on the figure.
     const done = new Map<string, { x: number; y: number; color: string }>();
     if (settings.pullRequests) {
-      const show = (pull: Pull, x: number, y: number, reach: number) => {
-        drawPull(overlay, pull, x, y, reach, now);
+      const show = (pull: Pull, x: number, y: number) => {
+        // drawPull puts the diamond beside a shape: here the place is already the diamond's.
+        drawPull(overlay, pull, x - 8, y, 0, now);
         if (pull.state === "merged" || pull.state === "closed")
-          done.set(pull.url ?? String(pull.number), { x: x + reach * 0.55 + 8, y: y - reach * 0.55, color: PULL_COLORS[pull.state]! });
+          done.set(pull.url ?? String(pull.number), { x, y, color: PULL_COLORS[pull.state]! });
       };
       for (const { node, x, y, reach } of targets)
         if (node.kind !== "pull")
-          for (const { pull, dy } of stack(node.pulls, now)) show(pull, middle.x + x, middle.y + y + dy, reach);
-      for (const { pull, dy } of stack(scene.center?.pulls, now))
-        show(pull, middle.x, middle.y + dy, figurePx * FIGURE_REACH);
+          for (const spot of circling(crowd(node, moonsOf(node), now), middle.x + x, middle.y + y, outerOf(node.key, reach * 0.55), now, pace))
+            show(spot.pull, spot.x, spot.y);
+      for (const spot of circling(crowd(scene.center, 0, now), middle.x, middle.y, figurePx * FIGURE_REACH, now, pace))
+        show(spot.pull, spot.x, spot.y);
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
