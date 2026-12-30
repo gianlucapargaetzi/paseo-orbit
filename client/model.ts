@@ -31,7 +31,7 @@ export type Session = {
   parentHost: string | null;
   role: string | null;
   /** `recent`: started since the last message to the session. */
-  subagents: { id: string; label: string; running: boolean; recent?: boolean; failed?: boolean; step?: boolean; going?: boolean; run?: string }[];
+  subagents: { id: string; label: string; running: boolean; recent?: boolean; failed?: boolean; step?: boolean; going?: boolean; run?: string; workflow?: boolean }[];
   /** Shells and monitors still running after the turn. */
   tasks?: { id: string; label: string }[];
   /** External services it is calling right now, by name. */
@@ -104,6 +104,8 @@ export type Node = {
   project?: string;
   /** A subagent that is a step of a workflow. */
   step?: boolean;
+  /** A subagent that is a whole workflow run. */
+  workflow?: boolean;
   /** A step that is shown, finished or not, while its run goes on. */
   going?: boolean;
   /** The workflow run of a step. */
@@ -211,7 +213,8 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
           children: [
             // First, so they keep a place among the moons however many subagents there are.
             ...(s.tasks ?? []).map((task) => ({ ...task, kind: "task" as const, live: true })),
-            ...s.subagents.map((sub) => ({
+            // Where a run's steps are shown, the run itself would be a stray beside them.
+            ...s.subagents.filter((sub) => !(sub.workflow && s.subagents.some((other) => other.step))).map((sub) => ({
               ...sub,
               kind: "subagent" as const,
               live: sub.running || (background && sub.recent),
@@ -223,6 +226,8 @@ export function buildTree(hosts: readonly HostData[], screenHost: string): Node[
             state: "failed" in part && part.failed ? "error" : part.live ? "working" : "inactive",
             role: null,
             step: "step" in part && part.step,
+            /** A workflow run whose steps are not shown yet. */
+            workflow: "workflow" in part && part.workflow,
             going: "going" in part && part.going,
             run: "run" in part ? part.run : undefined,
             host: hostName(host),

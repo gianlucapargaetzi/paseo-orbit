@@ -40,6 +40,10 @@ export type Input = {
   /** Below 1 sessions are drawn smaller in the same places, which leaves what circles them more air. */
   trim?: number;
   memory?: Memory;
+  /** How many circle a body that are not among its children: pull requests and services. */
+  extra?(node: Node): number;
+  /** How far out those reach, for a body of radius `own` whose runs reach `run`; 0 without any. */
+  outer?(node: Node, own: number, run: number): number;
   /** 0..1: how far to move towards a new size in this frame. */
   ease?: number;
 };
@@ -59,6 +63,29 @@ type Shape = {
   r: number;
 };
 
+/**
+ * Where the `i`th of `total` circling one shape is: evenly round, all at one pace. Workflow
+ * steps are not among them, they keep together on their own circle.
+ */
+export const around = (i: number, total: number, now: number, pace = 3500) => now / pace + (i / total) * TAU;
+
+/** The subagents and tasks that circle a body. */
+export const leavesOf = (node: Node) =>
+  node.children
+    .filter((c) => !isGroup(c) && !c.step)
+    .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
+    .slice(0, PLACES);
+
+/** Where the `i`th step of a run is: one place after another from the top, the whole row circling. */
+export const stepAngle = (i: number, now: number) => now / 3500 - TAU / 4 + (i * TAU) / PLACES;
+
+/**
+ * How far the `i`th of `n` steps has gone into their pull request at `k` (0..1): the nearest
+ * one, started last, leaves first, and each has half the time, so that all are in at 1.
+ */
+export const absorbing = (i: number, n: number, k: number) =>
+  Math.max(0, Math.min(1, (k - (n > 1 ? (0.5 * (n - 1 - i)) / (n - 1) : 0)) / 0.5));
+
 export const titleText = (name: string) =>
   (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
 
@@ -75,10 +102,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   const lead = depth === 0 && kids.length > 0;
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
-  const leaves = node.children
-    .filter((c) => !isGroup(c) && !c.step)
-    .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
-    .slice(0, PLACES);
+  const leaves = leavesOf(node);
   const grouped = new Map<string, Node[]>();
   for (const child of node.children)
     if (child.step) grouped.set(child.run ?? "", [...(grouped.get(child.run ?? "") ?? []), child]);
@@ -89,7 +113,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
     steps: steps.slice(-PLACES),
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
-  const local = outer ? outer + step : own;
+  const local = Math.max(outer ? outer + step : own, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0) ?? 0);
   if (!kids.length) return { node, own, leaves, leafRing, runs, kids, orbit: 0, shift: 0, r: local };
 
   const inner = local + u;
@@ -179,13 +203,13 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle) : null;
     const step = target.unit * k * SIZE.step;
     shape.leaves.forEach((leaf, i) => {
-      const a = now / 3500 + i * Math.min(0.55, TAU / shape.leaves.length);
+      const a = around(i, shape.leaves.length + (input.extra?.(shape.node) ?? 0), now);
       place(leaf, x + Math.cos(a) * shape.leafRing, y + Math.sin(a) * shape.leafRing, step, a);
     });
     for (const run of shape.runs) {
       const steps = run.steps.map((node, i) => {
-        // Fixed places, clockwise from the top, so steps appear one after another.
-        const a = -TAU / 4 + (i * TAU) / PLACES;
+        // Places next to each other, so steps appear one after another.
+        const a = stepAngle(i, now);
         return { ...place(node, x + Math.cos(a) * run.radius, y + Math.sin(a) * run.radius, step, a), angle: a };
       });
       out.runs.push({ id: `${shape.node.key}|${run.run}`, run: run.run, owner: shape.node.key, x, y, radius: run.radius, steps });

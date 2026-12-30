@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { layout, type Placed } from "../client/layout.ts";
+import { absorbing, layout, type Placed } from "../client/layout.ts";
 
 const node = (key: string, children: any[] = [], kind = "session") => ({ key, name: key, kind, children }) as any;
 const step = (key: string, run: string) => ({ key, name: key, kind: "subagent", step: true, run, children: [] }) as any;
@@ -112,4 +112,45 @@ test("grown shapes are larger and keep off the figure", () => {
     assert.ok(spot.r > plain.spots.get(key)!.r, key);
     assert.ok(Math.hypot(spot.x, spot.y) >= 60, key);
   }
+});
+
+test("all that circles a body divides the circle evenly, what is drawn elsewhere included", () => {
+  const body = node("s", [node("s/a", [], "subagent"), node("s/b", [], "task"), step("s/w", "run")]);
+  // Two more circle it without being nodes: say a pull request and a service.
+  const { spots } = layout([body], { ...boxes.full, robot: 60, textSize: 12, textWidth, now: 0, extra: () => 2 });
+  const centre = spots.get("s")!;
+  const angle = (key: string) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x);
+  assert.ok(Math.abs(angle("s/b") - angle("s/a") - Math.PI / 2) < 1e-6);
+});
+
+test("a run's steps circle their session and keep together", () => {
+  const body = node("s", [step("s/a", "run"), step("s/b", "run")]);
+  const angles = (now: number) => {
+    const { spots } = at("full", now, [body]);
+    const centre = spots.get("s")!;
+    return ["s/a", "s/b"].map((key) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x));
+  };
+  const [before, after] = [angles(0), angles(3500)];
+  assert.ok(Math.abs(after[0]! - before[0]! - 1) < 1e-6);
+  assert.ok(Math.abs(after[1]! - after[0]! - (before[1]! - before[0]!)) < 1e-6);
+});
+
+test("sessions keep as far apart as what circles them reaches", () => {
+  const family = () => [node("lead", [node("child")])];
+  const outer = () => 60;
+  for (const now of [0, 5000, 20_000]) {
+    const { spots } = layout(family(), { ...boxes.full, robot: 60, textSize: 12, textWidth, now, outer });
+    const [a, b] = [spots.get("lead")!, spots.get("child")!];
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 120, `at ${now}: ${Math.hypot(a.x - b.x, a.y - b.y)}`);
+  }
+});
+
+test("every step of a run is taken in by its pull request, however many there are", () => {
+  for (let n = 1; n <= 12; n++)
+    for (let i = 0; i < n; i++) {
+      assert.equal(absorbing(i, n, 0), 0, `step ${i} of ${n} at the start`);
+      assert.equal(absorbing(i, n, 1), 1, `step ${i} of ${n} at the end`);
+    }
+  // The one next to the pull request goes first.
+  assert.ok(absorbing(7, 8, 0.3) > absorbing(0, 8, 0.3));
 });

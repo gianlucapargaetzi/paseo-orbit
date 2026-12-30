@@ -1,5 +1,7 @@
 // An external service circles the session that is calling it: a satellite on a curling path, with
 // points running along the beam from the session to it. Scene coordinates on a 2D canvas.
+import { around } from "./layout";
+
 const TAU = Math.PI * 2;
 const INK = "#d9ccff";
 /** Unfolding out of the session, and curling back in. */
@@ -28,10 +30,15 @@ export type Anchor = {
   /** How far out it circles. */
   radius: number;
   services: string[];
+  /** Places the first service takes among all that circle this shape, and how many there are. */
+  first: number;
+  total: number;
+  /** The time it takes to go round, as what it shares the circle with. */
+  pace: number;
 };
 
 export function createSatellites() {
-  type Sat = { owner: string; service: string; born: number; gone?: number };
+  type Sat = { owner: string; service: string; born: number; gone?: number; slot?: number };
   const sats = new Map<string, Sat>();
   return {
     /** `size` is the satellite's radius; without `textSize` no names are written. */
@@ -46,7 +53,6 @@ export function createSatellites() {
           else if (sat.gone !== undefined) sats.set(id, { owner: anchor.key, service, born: now - Math.max(0, MOVE_MS - (now - sat.gone)) });
         }
       const byKey = new Map(anchors.map((a) => [a.key, a]));
-      const count = new Map<string, number>();
       for (const [id, sat] of sats) {
         if (!wanted.has(id)) sat.gone ??= now;
         const anchor = byKey.get(sat.owner);
@@ -56,13 +62,13 @@ export function createSatellites() {
           sats.delete(id);
           continue;
         }
-        const n = count.get(sat.owner) ?? 0;
-        count.set(sat.owner, n + 1);
+        // One on its way out keeps the place it had.
+        if (sat.gone === undefined) sat.slot = anchor.first + anchor.services.indexOf(sat.service);
         const q = p * p * (3 - 2 * p);
         const x = middle.x + anchor.x;
         const y = middle.y + anchor.y;
         const at = (back: number): [number, number] => {
-          const a = now / 2600 + n * 2.4 + sat.owner.length - back + (1 - q) * 3;
+          const a = around(sat.slot ?? 0, anchor.total, now, anchor.pace) - back + (1 - q) * 3;
           const inside = (value: number, half: number) => Math.max(size + 2, Math.min(half * 2 - size - 2 - (textSize ? textSize * 2 : 0), value));
           return [inside(x + Math.cos(a) * anchor.radius * q, middle.x), inside(y + Math.sin(a) * anchor.radius * q, middle.y)];
         };

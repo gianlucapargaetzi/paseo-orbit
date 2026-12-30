@@ -60,7 +60,7 @@ Settings > Plugins > paseo-orbit:
 - **One orbit per machine**: a cluster per host instead of one orbit.
 - **Event sparks**: a spark out when a session starts working, back when it finishes, a burst when it needs you; arrivals appear where their spark lands, departures dissolve.
 - **Activity flicker**: a soft flash when a session's activity or context changes.
-- **Pull requests**: a diamond with the number, green open, purple merged, red closed, with a dot for the checks. It sits on the session that opened it (seen in what it, its subagents or its workflow ran), else the one with the branch or the issue's build, else it swirls on its own between the shapes (repository and title on hover), and bursts when it merges. A click on a diamond opens it on GitHub. Merged and closed ones stay for an hour, then dissolve (Settings, "Keep merged pull requests for"; "Only the animation" takes them off right after the burst). Also box builds, as long as this host has a checkout of the repository.
+- **Pull requests**: a diamond with the number. While open its colour is the checks: orange running, green passed or none, red failed. Purple is merged, red closed. It circles the session that opened it, on its workflow's circle while that is shown (seen in what it, its subagents or its workflow ran), else the one with the branch or the issue's build, else it swirls on its own between the shapes (repository and title on hover), and bursts when it merges. A click on a diamond opens it on GitHub. Merged and closed ones stay for an hour, then dissolve (Settings, "Keep merged pull requests for"; "Only the animation" takes them off right after the burst). Also box builds, as long as this host has a checkout of the repository.
 - **Shown on hover**: model, context used, time since start, time since your last message, cost.
 
 ## Phone
@@ -84,7 +84,7 @@ A Claude Code workflow runs each step as its own agent, which Paseo does not rep
 paseo plugin install git:gianlucapargaetzi/paseo-orbit:helper
 ```
 
-Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a few seconds after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
+Until a run's steps arrive, the run shows as one more subagent; it then moves onto its circle and splits into them. Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a few seconds after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
 
 ## Company hierarchy
 
