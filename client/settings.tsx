@@ -11,6 +11,7 @@ export function useOrbitSettings(): OrbitSettings {
 
 type Switch = Exclude<keyof OrbitSettings, "hideIdle" | "keepMerged">;
 const KEEP_MERGED: { label: string; value: OrbitSettings["keepMerged"] }[] = [
+  { label: "Only the animation", value: "0" },
   { label: "2 minutes", value: "2" },
   { label: "15 minutes", value: "15" },
   { label: "1 hour", value: "60" },

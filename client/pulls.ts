@@ -55,3 +55,29 @@ export function attachPulls(
   }
   return [...tree, ...own];
 }
+
+/** How long the burst of a merge lasts. */
+export const BURST_MS = 1800;
+
+/**
+ * Watches pull requests end. `see` says whether to draw one now, and since when its merge bursts.
+ * With `instant`, a merged one goes once the burst is over, a closed one right away; what was
+ * never seen open does not show at all. The view dissolves whatever stops being drawn.
+ */
+export function watchEnds() {
+  const states = new Map<string, string>();
+  const ends = new Map<string, { burst: number; until: number }>();
+  return function see(pull: { url?: string; number?: number; state: string }, time: number, instant: boolean) {
+    const key = pull.url ?? String(pull.number);
+    const before = states.get(key);
+    states.set(key, pull.state);
+    const running = pull.state === "open" || pull.state === "draft";
+    if (running) ends.delete(key);
+    else if (before && before !== pull.state) {
+      const merged = pull.state === "merged";
+      ends.set(key, { burst: merged ? time : -Infinity, until: time + (merged ? BURST_MS : 0) });
+    }
+    const end = ends.get(key);
+    return { visible: running || !instant || time <= (end?.until ?? -1), burst: end?.burst ?? -Infinity };
+  };
+}

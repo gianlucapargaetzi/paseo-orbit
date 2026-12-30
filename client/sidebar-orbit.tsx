@@ -1,4 +1,4 @@
-import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
@@ -53,7 +53,7 @@ function Mini({
     [hosts, screenHost],
   );
   const scene = useMemo(() => {
-    const kept = dropDonePulls(all, Number(settings.keepMerged) * 60_000, Date.now());
+    const kept = dropDonePulls(all, (Number(settings.keepMerged) || 3) * 60_000, Date.now());
     const tree = dropIdle(onlyActive(kept, true), Number(settings.hideIdle) * 60_000, Date.now());
     const center = findDirector(tree);
     const shown = center ? center.children : tree;
@@ -86,6 +86,7 @@ function Mini({
         onDrill: (focus) => show({ focus }),
         onOpen: (node) => show({ open: node.key }),
         onBackground: () => show(),
+        onPull: (url) => void openExternalUrl(url),
       },
       true,
     );

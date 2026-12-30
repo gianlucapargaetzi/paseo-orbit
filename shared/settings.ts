@@ -7,8 +7,8 @@ export const orbitSettings = defineSettings({
   scope: "device",
   version: 1,
   schema: z.object({
-    /** Minutes a merged or closed pull request stays. */
-    keepMerged: z.enum(["2", "15", "60", "240", "1440"]).default("60"),
+    /** Minutes a merged or closed pull request stays; "0" only as long as its animation. */
+    keepMerged: z.enum(["0", "2", "15", "60", "240", "1440"]).default("60"),
     hideIdle: z.enum(["0", "2", "5", "10", "15", "30", "60", "240", "1440"]).default("60"),
     tools: z.boolean().default(true),
     perMachine: z.boolean().default(false),

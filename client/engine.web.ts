@@ -1,6 +1,7 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
 import { createSky } from "./sky.web";
+import { BURST_MS, watchEnds } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
@@ -123,9 +124,7 @@ const MOON_GAP = 0.55;
 const SEAT_GAP = 0.38;
 
 /** Kept across views, so a merge seen while the sidebar was hidden still bursts. */
-const pullStates = new Map<string, string>();
-const merges = new Map<string, number>();
-const BURST_MS = 1800;
+const seePull = watchEnds();
 /** How long a merged or closed diamond takes to dissolve when its time is up. */
 const FADE_MS = 1600;
 /** What a loose pull request takes up, number included, and how fast it swirls, in pixels. */
@@ -144,6 +143,8 @@ export function createEngine(
     onDrill(key: string): void;
     onOpen(node: Node): void;
     onBackground?(): void;
+    /** Opens a pull request in the browser. */
+    onPull?(url: string): void;
     /** A tap on a session picks it, even when only subagents hang under it. */
     tapOpens?: boolean;
   },
@@ -367,17 +368,26 @@ export function createEngine(
   /** Paseo's own colours: open green, merged purple, closed red. A draft shows as open there too. */
   const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
   const CHECK_COLORS: Record<string, string> = { success: "#3fb950", failure: "#f85149", pending: "#d29922" };
+  /** Where the diamonds are drawn now, in canvas units, so that each can be clicked. */
+  let pullHits: { left: number; right: number; y: number; url: string }[] = [];
+  function pullAt(event: { clientX: number; clientY: number }): string | null {
+    const rect = over.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / view.scale;
+    const y = (event.clientY - rect.top) / view.scale;
+    return pullHits.find((p) => x >= p.left && x <= p.right && Math.abs(y - p.y) <= 10 / view.scale)?.url ?? null;
+  }
+  const openPull = (url: string) => (handlers.onPull ? handlers.onPull(url) : void window.open(url, "_blank", "noopener"));
+
+  const see = (pull: Pull, time: number) => seePull(pull, time, settings.keepMerged === "0");
+
   /** A diamond beside whoever's branch it is: the colour is its state, the dot its checks. */
   function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number) {
-    const key = pull.url ?? String(pull.number);
     const color = PULL_COLORS[pull.state] ?? "#3fb950";
     const px = x + reach * 0.55 + 8;
     const py = y - reach * 0.55;
     const r = 7 / view.scale;
-    if (pull.state === "merged" && pullStates.get(key) && pullStates.get(key) !== "merged") merges.set(key, time);
-    pullStates.set(key, pull.state);
     ctx.save();
-    const k = (time - (merges.get(key) ?? -Infinity)) / BURST_MS;
+    const k = (time - see(pull, time).burst) / BURST_MS;
     let grow = 1;
     if (k < 1) {
       const out = 1 - (1 - k) ** 3;
@@ -414,6 +424,8 @@ export function createEngine(
     ctx.textAlign = "left";
     const label = `#${pull.number ?? "?"}`;
     ctx.fillText(label, px + size + 3, py + 4);
+    if (pull.url)
+      pullHits.push({ left: px - 12 / view.scale, right: px + size + ctx.measureText(label).width + 16 / view.scale, y: py, url: pull.url });
     // Checks matter until it is merged or closed.
     const check = pull.state === "open" || pull.state === "draft" ? CHECK_COLORS[pull.checks] : undefined;
     if (check) {
@@ -457,9 +469,10 @@ export function createEngine(
   }
 
   /** A session's pull requests stand under each other; open ones first, and no more than four. */
-  function stack(pulls: readonly Pull[] | undefined, reach: number) {
+  function stack(pulls: readonly Pull[] | undefined, time: number) {
     const open = (p: Pull) => Number(p.state === "open" || p.state === "draft");
-    return [...(pulls ?? [])]
+    return (pulls ?? [])
+      .filter((pull) => see(pull, time).visible)
       .sort((a, b) => open(b) - open(a) || (b.number ?? 0) - (a.number ?? 0))
       .slice(0, 4)
       .map((pull, i) => ({ pull, dy: (i * 17) / view.scale }));
@@ -950,18 +963,19 @@ export function createEngine(
 
   /** Lets the pull requests without a session swirl between the shapes. */
   function drawLoose(ctx: any, middle: { x: number; y: number }, now: number, elapsed: number, done: Map<string, { x: number; y: number; color: string }>) {
+    const here = loose.filter((n) => see(n.pulls![0]!, now).visible);
     const unit = 1 / view.scale;
     const obstacles = [
       { x: 0, y: 0, r: figurePx * FIGURE_REACH },
       // Wider than the shape, so that none drifts close enough to look like its own.
       ...targets.map(({ x, y, reach }) => ({ x, y, r: reach * 1.8 + 8 * unit })),
       // The diamonds sessions hold.
-      ...targets.flatMap((t) => stack(t.node.pulls, t.reach).map(({ dy }) => ({ x: t.x + t.reach * 0.55 + 8 + LOOSE_OFFSET * unit, y: t.y - t.reach * 0.55 + dy, r: LOOSE_REACH * unit }))),
+      ...targets.flatMap((t) => stack(t.node.pulls, now).map(({ dy }) => ({ x: t.x + t.reach * 0.55 + 8 + LOOSE_OFFSET * unit, y: t.y - t.reach * 0.55 + dy, r: LOOSE_REACH * unit }))),
     ];
     // Inside the faded edge.
     const room = { halfWidth: (view.width / 2 - 24) * unit, halfHeight: (full.height / 2 - 24) * unit, obstacles, reach: LOOSE_REACH * unit, speed: LOOSE_SPEED * unit };
-    drift(motes, loose.map((n) => n.key), room, now, elapsed / 1000, hovered);
-    for (const node of loose) {
+    drift(motes, here.map((n) => n.key), room, now, elapsed / 1000, hovered);
+    for (const node of here) {
       const mote = motes.get(node.key)!;
       const pull = node.pulls![0]!;
       const x = mote.x - LOOSE_OFFSET * unit;
@@ -1052,6 +1066,7 @@ export function createEngine(
       drawBody((cm.depth >= 0.5 ? near : far).getContext("2d"), cm, byKey.get(cm.id)!, now);
     const overlay = over.getContext("2d");
     targets = [];
+    pullHits = [];
     for (const cm of crew) {
       const node = byKey.get(cm.id);
       if (!node || cm.phase === "leaving") continue;
@@ -1107,15 +1122,15 @@ export function createEngine(
       };
       for (const { node, x, y, reach } of targets)
         if (node.kind !== "pull")
-          for (const { pull, dy } of stack(node.pulls, reach)) show(pull, middle.x + x, middle.y + y + dy, reach);
-      for (const { pull, dy } of stack(scene.center?.pulls, figurePx * FIGURE_REACH))
+          for (const { pull, dy } of stack(node.pulls, now)) show(pull, middle.x + x, middle.y + y + dy, reach);
+      for (const { pull, dy } of stack(scene.center?.pulls, now))
         show(pull, middle.x, middle.y + dy, figurePx * FIGURE_REACH);
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) hovered = hit(pointer)?.key ?? null;
-    host.style.cursor = hovered ? "pointer" : "default";
+    host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
     drawLabels();
   }
 
@@ -1153,12 +1168,15 @@ export function createEngine(
     sim?.pointer.leave();
   };
   const onClick = (event: any) => {
+    // The diamond comes before the shape it sits on.
+    const url = pullAt(event);
+    if (url) return openPull(url);
     const node = targets.find((t) => t.node.key === hovered)?.node ?? hit(event);
     hovered = null;
     pointer = null;
     // A pull request without a session opens on GitHub.
     if (node?.kind === "pull" && node.pulls?.[0]?.url) {
-      window.open(node.pulls[0].url, "_blank", "noopener");
+      openPull(node.pulls[0].url);
       return;
     }
     if (node) {
