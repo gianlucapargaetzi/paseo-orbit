@@ -56,6 +56,12 @@ export function attachPulls(
   return [...tree, ...own];
 }
 
+/**
+ * Whether one that stops being drawn dissolves on its way out. With `instant`, a merged one
+ * does not: its burst was its way out.
+ */
+export const dissolves = (state: string, instant: boolean) => state === "closed" || (state === "merged" && !instant);
+
 /** How long the burst of a merge lasts. */
 export const BURST_MS = 1800;
 

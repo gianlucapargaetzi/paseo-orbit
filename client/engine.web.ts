@@ -1,7 +1,7 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
 import { createSky } from "./sky.web";
-import { BURST_MS, watchEnds } from "./pulls";
+import { BURST_MS, dissolves, watchEnds } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
@@ -421,7 +421,10 @@ export function createEngine(
       }
       grow = 1 + 0.8 * (1 - k);
     }
-    const size = r * grow;
+    // Where only the animation is wanted, the diamond is used up by its own burst.
+    const left = settings.keepMerged === "0" && pull.state === "merged" ? Math.max(0, 1 - k) : 1;
+    ctx.globalAlpha = left;
+    const size = r * grow * left;
     ctx.strokeStyle = color;
     ctx.fillStyle = color + "55";
     ctx.lineWidth = 1.8;
@@ -1141,7 +1144,7 @@ export function createEngine(
       const x = mote.x - LOOSE_OFFSET * unit;
       // drawPull puts the diamond beside a shape: here there is none.
       drawPull(ctx, pull, middle.x + x - 8, middle.y + mote.y, 0, now);
-      if (pull.state === "merged" || pull.state === "closed")
+      if (dissolves(pull.state, settings.keepMerged === "0"))
         done.set(pull.url ?? String(pull.number), { x: middle.x + x, y: middle.y + mote.y, color: PULL_COLORS[pull.state]! });
       targets.push({ node, x: mote.x, y: mote.y, reach: LOOSE_REACH * unit, solid: 0 });
     }
@@ -1285,7 +1288,7 @@ export function createEngine(
       const show = (pull: Pull, x: number, y: number, outward?: number) => {
         // drawPull puts the diamond beside a shape: here the place is already the diamond's.
         drawPull(overlay, pull, x - 8, y, 0, now, outward);
-        if (pull.state === "merged" || pull.state === "closed")
+        if (dissolves(pull.state, settings.keepMerged === "0"))
           done.set(pull.url ?? String(pull.number), { x, y, color: PULL_COLORS[pull.state]! });
       };
       for (const { node, x, y, reach } of targets)

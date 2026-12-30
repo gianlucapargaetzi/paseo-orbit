@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BURST_MS, watchEnds } from "../client/pulls.ts";
+import { BURST_MS, dissolves, watchEnds } from "../client/pulls.ts";
 
 const pull = (state: string, url = "u") => ({ url, state });
 
@@ -21,4 +21,11 @@ test("kept: an ended one stays visible", () => {
   see(pull("open"), 0, false);
   assert.equal(see(pull("merged"), 1, false).visible, true);
   assert.equal(see(pull("merged"), 99_999, false).visible, true);
+});
+
+test("after its burst a merged one is not shown once more, when only the animation is wanted", () => {
+  assert.equal(dissolves("merged", true), false);
+  assert.equal(dissolves("merged", false), true);
+  assert.equal(dissolves("closed", true), true);
+  assert.equal(dissolves("open", false), false);
 });
