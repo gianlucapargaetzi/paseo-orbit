@@ -79,6 +79,13 @@ export const leavesOf = (node: Node) =>
 /** Where the `i`th step of a run is: one place after another from the top, the whole row circling. */
 export const stepAngle = (i: number, now: number) => now / 3500 - TAU / 4 + (i * TAU) / PLACES;
 
+/**
+ * How far the `i`th of `n` steps has gone into their pull request at `k` (0..1): the nearest
+ * one, started last, leaves first, and each has half the time, so that all are in at 1.
+ */
+export const absorbing = (i: number, n: number, k: number) =>
+  Math.max(0, Math.min(1, (k - (n > 1 ? (0.5 * (n - 1 - i)) / (n - 1) : 0)) / 0.5));
+
 export const titleText = (name: string) =>
   (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
 

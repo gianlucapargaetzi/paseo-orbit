@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { layout, type Placed } from "../client/layout.ts";
+import { absorbing, layout, type Placed } from "../client/layout.ts";
 
 const node = (key: string, children: any[] = [], kind = "session") => ({ key, name: key, kind, children }) as any;
 const step = (key: string, run: string) => ({ key, name: key, kind: "subagent", step: true, run, children: [] }) as any;
@@ -143,4 +143,14 @@ test("sessions keep as far apart as what circles them reaches", () => {
     const [a, b] = [spots.get("lead")!, spots.get("child")!];
     assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 120, `at ${now}: ${Math.hypot(a.x - b.x, a.y - b.y)}`);
   }
+});
+
+test("every step of a run is taken in by its pull request, however many there are", () => {
+  for (let n = 1; n <= 12; n++)
+    for (let i = 0; i < n; i++) {
+      assert.equal(absorbing(i, n, 0), 0, `step ${i} of ${n} at the start`);
+      assert.equal(absorbing(i, n, 1), 1, `step ${i} of ${n} at the end`);
+    }
+  // The one next to the pull request goes first.
+  assert.ok(absorbing(7, 8, 0.3) > absorbing(0, 8, 0.3));
 });
