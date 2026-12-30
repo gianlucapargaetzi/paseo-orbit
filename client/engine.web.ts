@@ -42,6 +42,8 @@ const EXIT_MS = 1600;
 /** How long a new step grows and a new circle draws itself. */
 const GROW_MS = 350;
 const CIRCLE_MS = 500;
+/** A workflow run's own shape moving onto its circle and splitting into the steps. */
+const OPEN_MS = 2200;
 /** The design size the whole scene is scaled from. */
 const STAGE = { width: 760, height: 600 };
 /** The sidebar's small view keeps less air round the rings, so things stay legible. */
@@ -209,6 +211,10 @@ export function createEngine(
   let rings = new Map<string, Ring>();
   let ended: (Ring & { t: number })[] = [];
   let fresh = true;
+  /** Where a run without steps was last drawn, by the session it circles, and measured from it. */
+  const seeds = new Map<string, { dx: number; dy: number; r: number; node: Node; at: number }>();
+  /** The runs now opening into their circles. */
+  const opening = new Map<string, { seed: { dx: number; dy: number; r: number; node: Node }; t: number }>();
   /** Everything a pointer can land on, in scene coordinates, from the last frame. */
   let targets: { node: Node; x: number; y: number; reach: number; solid: number }[] = [];
   /** Whether the figure is looking at a session by itself. */
@@ -290,6 +296,8 @@ export function createEngine(
       memory.ks.clear();
       memory.angles.clear();
       born.clear();
+      seeds.clear();
+      opening.clear();
       rings = new Map();
       ended = [];
       fresh = true;
@@ -309,8 +317,8 @@ export function createEngine(
         if (!after) continue;
         const still = new Set(after.children.map((c) => c.key));
         for (const child of before.children)
-          // Workflow steps have their own way out.
-          if (!child.step && !still.has(child.key) && !wanted.has(child.key)) fx.leave(child.key, t, before.key);
+          // Workflow steps have their own way out, and a run that opens into them does not leave.
+          if (!child.step && !(child.workflow && after.children.some((c) => c.step)) && !still.has(child.key) && !wanted.has(child.key)) fx.leave(child.key, t, before.key);
       }
     for (const b of next.bodies) {
       const status = b.state === "working" ? "working" : "idle";
@@ -754,6 +762,52 @@ export function createEngine(
     });
   }
 
+  /** How far `k` is from `a` to `b`, 0..1. */
+  const part = (k: number, a: number, b: number) => Math.max(0, Math.min(1, (k - a) / (b - a)));
+  const easeBoth = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2);
+  /** Past the target and back. */
+  const spring = (k: number) => 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2;
+
+  /** The light where a step splits off. */
+  function drawBud(x: number, y: number, strength: number) {
+    const ctx = far.getContext("2d");
+    const middle = middleOf();
+    const glow = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, 16);
+    glow.addColorStop(0, `rgba(255,200,130,${0.8 * strength})`);
+    glow.addColorStop(1, "rgba(255,200,130,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(middle.x + x, middle.y + y, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /**
+   * A run at `m` (0..1) of opening: its shape moves to the first seat, each step splits off
+   * the one before and slides round to its own, and the circle grows behind them.
+   * Gives back where each step is and how large.
+   */
+  function drawOpening(run: Layout["runs"][number], from: { x: number; y: number; r: number; node: Node }, m: number, time: number) {
+    const first = run.steps[0]!;
+    const move = easeBoth(part(m, 0, 0.25));
+    const size = from.r * SIZE_PER_RADIUS * (1 - part(m, 0.25, 0.4));
+    if (size > 0.1) drawSmall(from.node, from.x + (first.x - from.x) * move, from.y + (first.y - from.y) * move, 1, size, 0, time);
+    const each = 0.6 / run.steps.length;
+    let drawn = 0;
+    const at = run.steps.map((step, i) => {
+      const p = part(m, 0.25 + i * each, 0.25 + (i + 1) * each);
+      if (p === 0) return { key: step.key, x: step.x, y: step.y, grow: 0 };
+      const before = run.steps[i - 1] ?? step;
+      const angle = before.angle + (step.angle - before.angle) * easeBoth(p);
+      const x = run.x + Math.cos(angle) * run.radius;
+      const y = run.y + Math.sin(angle) * run.radius;
+      drawn = (angle - first.angle) / (Math.PI * 2);
+      if (p < 1) drawBud(x, y, Math.sin(p * Math.PI));
+      return { key: step.key, x, y, grow: i ? 0.3 + 0.7 * spring(p) : spring(p) };
+    });
+    drawCircle(run.x, run.y, run.radius, drawn + (1 - drawn) * easeBoth(part(m, 0.85, 1)));
+    return at;
+  }
+
   function drawCircle(x: number, y: number, radius: number, sweep: number) {
     if (sweep <= 0) return;
     const ctx = far.getContext("2d");
@@ -794,8 +848,27 @@ export function createEngine(
     }
     const next = new Map<string, Ring>();
     const steps = new Set<string>();
+    /** Steps still splitting off, where each is meanwhile. */
+    const riding = new Map<string, { x: number; y: number; grow: number }>();
     for (const run of plan.runs) {
-      drawCircle(run.x, run.y, run.radius, since(run.id, time, CIRCLE_MS));
+      const owner = plan.spots.get(run.owner);
+      const seed = seeds.get(run.owner);
+      if (!born.has(run.id) && !fresh && owner && seed && time - seed.at < 1000) {
+        opening.set(run.id, { seed, t: time });
+        born.set(run.id, -Infinity);
+        for (const step of run.steps) born.set(step.key, -Infinity);
+        seeds.delete(run.owner);
+      }
+      const open = opening.get(run.id);
+      const m = open && owner ? (time - open.t) / OPEN_MS : 1;
+      if (m >= 1) {
+        opening.delete(run.id);
+        drawCircle(run.x, run.y, run.radius, since(run.id, time, CIRCLE_MS));
+      } else {
+        const { seed } = open!;
+        const from = { ...seed, x: owner!.x + seed.dx, y: owner!.y + seed.dy };
+        for (const step of drawOpening(run, from, m, time)) riding.set(step.key, step);
+      }
       for (const step of run.steps) steps.add(step.key);
       next.set(run.id, { owner: run.owner, radius: run.radius, steps: run.steps.map(({ angle, r, node }) => ({ angle, r, node })) });
     }
@@ -805,8 +878,12 @@ export function createEngine(
     for (const spot of plan.spots.values()) {
       i += 1;
       if (bodies.has(spot.key)) continue;
-      const grow = steps.has(spot.key) ? since(spot.key, time, GROW_MS) : 1;
-      drawSmall(spot.node, spot.x, spot.y, spot.depth, spot.r * SIZE_PER_RADIUS * grow, i, time);
+      const ride = riding.get(spot.key);
+      const grow = ride ? ride.grow : steps.has(spot.key) ? since(spot.key, time, GROW_MS) : 1;
+      // A step not split off yet is not there to be seen.
+      if (grow > 0) drawSmall(spot.node, ride?.x ?? spot.x, ride?.y ?? spot.y, spot.depth, spot.r * SIZE_PER_RADIUS * grow, i, time);
+      const owner = spot.node.workflow && plan.spots.get(spot.key.slice(0, spot.key.lastIndexOf("/")));
+      if (owner) seeds.set(owner.key, { dx: spot.x - owner.x, dy: spot.y - owner.y, r: spot.r, node: spot.node, at: time });
       targets.push({ node: spot.node, x: spot.x, y: spot.y, reach: spot.r * 1.4, solid: spot.r });
     }
     for (const [id, ring] of rings) if (!next.has(id)) ended.push({ ...ring, t: time });

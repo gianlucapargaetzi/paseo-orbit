@@ -177,3 +177,20 @@ test("a long idle session is hidden until it works again", () => {
 test("web search and fetch count as an external service", () => {
   assert.deepEqual(["WebSearch", "WebFetch", "web_search", "Read"].map(serviceOf), ["Web", "Web", "Web", null]);
 });
+
+test("a workflow's run is not drawn beside its own steps", () => {
+  const run = { id: "call", label: "build an issue", running: true, workflow: true };
+  const step = { id: "step:1", label: "plan", running: true, step: true };
+  const other = { id: "other", label: "look something up", running: true };
+  const names = (subagents: Session["subagents"]) =>
+    buildTree([host("a", [session("s", { subagents })], {})], "a")[0]!.children.map((c) => c.name);
+  assert.deepEqual(names([run, other, step]), ["look something up", "plan"]);
+  // Without the helper there are no steps, and the run is all there is to see.
+  assert.deepEqual(names([run]), ["build an issue"]);
+});
+
+test("a run without steps is marked, so the drawing can open it into its circle", () => {
+  const run = { id: "call", label: "build an issue", running: true, workflow: true };
+  const [node] = buildTree([host("a", [session("s", { subagents: [run] })], {})], "a");
+  assert.equal(node!.children[0]!.workflow, true);
+});

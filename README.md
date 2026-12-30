@@ -84,7 +84,7 @@ A Claude Code workflow runs each step as its own agent, which Paseo does not rep
 paseo plugin install git:gianlucapargaetzi/paseo-orbit:helper
 ```
 
-Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a few seconds after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
+Until a run's steps arrive, the run shows as one more subagent; it then moves onto its circle and splits into them. Each step then shows as a diamond under its session, on the run's circle: orange while it runs, red if it failed, dimmed when it finished, and gone a few seconds after the whole run ends. The helper reads Claude Code's workflow files under `~/.claude/projects` and writes step names and states to the session's metadata. It watches a session from its next turn on, and those files are Claude Code's internal format, so an update may stop the steps from showing. Up to 30 steps are kept per session and 12 shown round it. A run cut off by a restart of the daemon leaves no end record, so its steps may show as running again when the session is reopened.
 
 ## Company hierarchy
 

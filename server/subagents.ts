@@ -84,6 +84,8 @@ export async function listSubagents({ agentIds }: { agentIds: string[] }) {
               id: s.id,
               label: s.description || s.title || "subagent",
               running: s.status === "running",
+              // Claude Code reports a workflow run itself as one more subagent.
+              workflow: s.title === "Workflow",
             })),
           ] as const;
         }),
