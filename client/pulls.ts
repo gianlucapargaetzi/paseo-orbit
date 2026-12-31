@@ -8,7 +8,8 @@ const nameOf = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
 /**
  * Hangs each pull request on the shape that stands for it, and lets the others stand alone. In
- * order: the session that opened it; the workspace with its branch checked out; the session or workspace named
+ * order: the session that opened it; the workspace with its branch checked out, or the
+ * `wip/` branch of the same issue; the session or workspace named
  * after it (`PR #12: …`) or after the issue its branch names (`Build #31`, `#31 …`).
  * `checkouts` is keyed by the workspace's node key.
  */
@@ -29,11 +30,13 @@ export function attachPulls(
     const project = nameOf(pull.repo);
     const issue = /(?:^|\/)(\d+)-/.exec(pull.branch)?.[1];
     const named = new RegExp(`^(PR #${pull.number}\\b${issue ? `|(Build )?#${issue}\\b` : ""})`);
+    // A build works on a fix on `wip/`, next to the branch the pull request is from.
+    const wip = pull.branch.replace(/^(feat|fix)\/(?=\d+-)/, "wip/");
     const found =
       nodes.find((node) => node.created?.includes(pull.url)) ??
       nodes.find((node) => {
         const at = checkouts.get(node.place ?? node.key);
-        return at?.repo === pull.repo && at.branch === pull.branch && !["main", "master"].includes(at.branch);
+        return at?.repo === pull.repo && [pull.branch, wip].includes(at.branch) && !["main", "master"].includes(at.branch);
       }) ?? nodes.find((node) => node.project === project && named.test(node.name));
     // A workspace with one session is drawn as that session.
     const sessions = found?.kind === "workspace" ? found.children.filter((c) => c.kind === "session") : [];
