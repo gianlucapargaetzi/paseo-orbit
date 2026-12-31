@@ -43,7 +43,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Roles**: a session labelled `orbit.role` `director` or `project-lead` is gold with a soft glow, also when idle (red and green still win).
 - **Projects**: a faint colour cloud lies behind each family, one colour per Paseo project. With more than six projects some share a colour.
 - **Context**: a light inside each session grows as its context fills, and pulses white above 85%.
-- **Waiting**: the figure turns to the session waiting for you, one after another when there are several.
+- **Waiting**: the figure turns to the session waiting for you, an issue build on its ring included, one after another when there are several.
 - **Today's stars**: on the night sky behind both views, each session that finishes a task while Paseo is open leaves a small gold star until the day ends.
 - **External tools**: while a session calls a connector or MCP server, or searches or reads the web, a violet satellite curls out of it, with points running from the session to it, and curls back a few seconds after. Paseo's own tools and command line programs are not shown, nor are calls made by subagents or workflow steps. State is read every 2.5 seconds, so it can show that late.
 - **Idle**: a session idle for an hour (Settings, "Hide when idle for") leaves the orbit and comes back once it works again, as after your next message. Ones with an unread answer, a role title, or something running under them stay, as do issue builds with an open pull request (see Issue builds).
