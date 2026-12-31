@@ -463,3 +463,21 @@ export function needingYou(nodes: readonly Node[]): Node[] {
     ...needingYou(node.children),
   ]);
 }
+
+/** What the sidebar draws: `tree`, and whoever needs the user but was left out of it. */
+export function withNeedingYou(tree: readonly Node[], all: readonly Node[]): Node[] {
+  const drawn = new Set<string>();
+  // Sessions are drawn at any depth, so all under a body counts as there.
+  const draw = (node: Node) => {
+    drawn.add(node.key);
+    node.children.forEach(draw);
+  };
+  tree.forEach(draw);
+  const bodies = [...tree];
+  for (const node of needingYou(all)) {
+    if (drawn.has(node.key)) continue;
+    bodies.push(node);
+    draw(node);
+  }
+  return bodies;
+}

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropDonePulls, dropFinished, dropIdle, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { buildTree, dropDonePulls, dropFinished, dropIdle, type Node, onlyActive, seenWorking, withNeedingYou } from "./model";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
 import { starsToday } from "./day";
@@ -56,10 +56,7 @@ function Mini({
     const kept = dropDonePulls(all, (Number(settings.keepMerged) || 3) * 60_000, Date.now());
     const tree = dropIdle(onlyActive(kept, true), Number(settings.hideIdle) * 60_000, Date.now());
     // Whatever waits for you blinks here, also when it was left out above.
-    const seen = new Set<string>();
-    const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
-    tree.forEach(see);
-    const bodies = [...tree, ...needingYou(all).filter((node) => !seen.has(node.key))];
+    const bodies = withNeedingYou(tree, all);
     return { bodies, center: null, settings, busy: bodies.some((node) => node.state === "working") };
   }, [all, settings]);
 

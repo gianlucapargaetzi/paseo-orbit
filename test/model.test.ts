@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { details } from "../client/hover.ts";
 import { shownMoons } from "../client/layout.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
-import { buildTree, dropFinished, type HostData, dropIdle, lineBetween, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, viewPath } from "../client/model.ts";
+import { buildTree, dropFinished, type HostData, dropIdle, lineBetween, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, viewPath, withNeedingYou } from "../client/model.ts";
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   id,
@@ -344,4 +344,28 @@ test("a lead is attached by its orbit.parent labels, and shown unattached withou
 test("Paseo's own parent labels come before the orbit's", () => {
   assert.deepEqual(readLabels({ "paseo.parent-agent-id": "p", "orbit.parent-agent-id": "o" }), { parentId: "p", parentHost: null, role: null });
   assert.deepEqual(readLabels(undefined), { parentId: null, parentHost: null, role: null });
+});
+
+const keys = (nodes: ReturnType<typeof buildTree>): string[] => nodes.flatMap((n) => [n.key, ...keys(n.children)]);
+
+test("a waiting or failed build under a lead under the director is in the sidebar once", () => {
+  for (const over of [{ waiting: true }, { status: "error" }]) {
+    const tree = company({
+      leads: [{ id: "l1" }],
+      others: [session("b", { role: "issue-lead", parentId: "l1", parentHost: "a", ...over })],
+    });
+    const bodies = withNeedingYou(tree, tree);
+    assert.deepEqual(bodies, tree);
+    assert.equal(keys(bodies).filter((key) => key === "a:b").length, 1);
+  }
+});
+
+test("who needs you and was left out is added to the sidebar, with what is under it once", () => {
+  const all = company({
+    leads: [{ id: "l1", waiting: true }],
+    others: [session("b", { parentId: "l1", parentHost: "a", waiting: true }), session("o1")],
+  });
+  const bodies = withNeedingYou(all.filter((n) => n.role !== "director"), all);
+  assert.deepEqual(bodies.map((n) => n.name), ["O1", "O2", "L1"]);
+  assert.equal(keys(bodies).filter((key) => key === "a:b").length, 1);
 });
