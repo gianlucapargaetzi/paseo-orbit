@@ -642,8 +642,10 @@ export function createEngine(
   /** A build's ring round its lead, with all it has on it. */
   function drawBuild(ring: BuildRing, time: number) {
     const tint = tintOf(ring.node);
-    if (tint === RED_RGB || tint === GREEN_RGB) drawLit(ring, tint, ring.node.state === "waiting" ? 0.25 + 0.75 * flash(time) : 1);
-    else drawCircle(ring.x, ring.y, ring.radius, 1);
+    // A retry's ring is on screen with any of its attempts.
+    const strength = pulse(ring.node, time, ring.attempts);
+    if (tint === RED_RGB || tint === GREEN_RGB) drawLit(ring, tint, strength);
+    else drawCircle(ring.x, ring.y, ring.radius, 1, undefined, strength);
     rims.push({ node: ring.node, x: ring.x, y: ring.y, radius: ring.radius, spread: Math.max(0, ...ring.dots.map((dot) => dot.r * 1.4)) });
     sums.push(...ring.sums);
     const ctx = near.getContext("2d");
@@ -767,9 +769,9 @@ export function createEngine(
   }
 
   /** A request for permission flashes; the chat you are in breathes slowly. */
-  const pulse = (node: Node, time: number) => {
+  const pulse = (node: Node, time: number, all = [node]) => {
     if (node.state === "waiting") return 0.25 + 0.75 * flash(time);
-    return holds(node, here) ? 0.6 + 0.4 * Math.sin((time / 2600) * Math.PI * 2) : 1;
+    return all.some((n) => holds(n, here)) ? 0.6 + 0.4 * Math.sin((time / 2600) * Math.PI * 2) : 1;
   };
 
   /** 0 or 1, switching hard: on at once, off after a short tail. Under two flashes a second. */
@@ -1032,13 +1034,13 @@ export function createEngine(
     return at;
   }
 
-  function drawCircle(x: number, y: number, radius: number, sweep: number, from = -Math.PI / 2) {
+  function drawCircle(x: number, y: number, radius: number, sweep: number, from = -Math.PI / 2, strength = 1) {
     if (sweep <= 0) return;
     const ctx = far.getContext("2d");
     const middle = middleOf();
     ctx.save();
     ctx.strokeStyle = "#ffa257";
-    ctx.globalAlpha = 0.4;
+    ctx.globalAlpha = 0.4 * strength;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(middle.x + x, middle.y + y, radius, from, from + Math.PI * 2 * Math.min(1, sweep));

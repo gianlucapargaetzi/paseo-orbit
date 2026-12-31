@@ -17,7 +17,7 @@ const nothing = (own: Record<string, any> = {}): any =>
   });
 
 /** The step circles of the last frame, and the scale the canvases are drawn at. */
-let circles: { x: number; y: number; r: number; sweep: number; color: string }[] = [];
+let circles: { x: number; y: number; r: number; sweep: number; color: string; alpha: number }[] = [];
 let scale = 1;
 /** The straight lines of the last frame. */
 let lines: { from: number[]; to: number[] }[] = [];
@@ -28,7 +28,7 @@ let frame: (now: number) => void = () => {};
 /** Every element made, the hover cards among them. */
 let elements: Record<string, any>[] = [];
 const context = () => {
-  let arc: Omit<(typeof circles)[number], "color"> | null = null;
+  let arc: Omit<(typeof circles)[number], "color" | "alpha"> | null = null;
   let pen = [0, 0];
   let path: number[][] = [];
   const ctx = nothing({
@@ -38,7 +38,7 @@ const context = () => {
     fillText: (text: string, x: number, y: number) => texts.push({ text, x, y }),
     arc: (x: number, y: number, r: number, from: number, to: number) => (arc = { x, y, r, sweep: (to - from) / (Math.PI * 2) }),
     stroke: () => {
-      if (arc && /^(#ffa257|#d9ccff|rgb\()/.test(String(ctx.strokeStyle))) circles.push({ ...arc, color: ctx.strokeStyle });
+      if (arc && /^(#ffa257|#d9ccff|rgb\()/.test(String(ctx.strokeStyle))) circles.push({ ...arc, color: ctx.strokeStyle, alpha: Number(ctx.globalAlpha) });
       else if (!arc && path.length && ctx.strokeStyle === "#d9ccff") {
         const mean = (i: number) => path.reduce((sum, point) => sum + point[i]!, 0) / path.length;
         wires.push({ x: mean(0), y: mean(1) });
@@ -579,3 +579,54 @@ test("sidebar: a lead shown a second time, as it needs you, keeps what its build
   const again = bodies.find((body) => body.key === "a:lead")!;
   assert.deepEqual(again.children.map((c) => c.key), ["a:review"]);
 });
+
+declare const window: any;
+/** Puts a session on screen, or none, as the app's address does; a workspace here has its session's name. */
+const visit = (id?: string) => (window.location = { pathname: id ? `/h/a/workspace/${id}` : "/" });
+
+/** How strongly each build's ring is drawn in a frame, the inner first. */
+const strengths = () => {
+  const rings = circles.filter((c) => c.r > 14 && c.sweep > 0.999).sort((a, b) => a.r - b.r);
+  const radii = [...new Set(rings.map((c) => c.r.toFixed(1)))];
+  return radii.map((r) => Math.max(...rings.filter((c) => c.r.toFixed(1) === r).map((c) => c.alpha)));
+};
+
+/** Whether each ring's strength changes over a few seconds. */
+function flashing(orbit: ReturnType<typeof open>) {
+  const seen = Array.from({ length: 8 }, () => (orbit.wait(330), strengths()));
+  return seen[0]!.map((_, i) => new Set(seen.map((frame) => frame[i]!.toFixed(3))).size > 1);
+}
+
+const ON_SCREEN = [
+  ["plain", {}],
+  ["failed", { status: "error" }],
+  ["answered", { status: "idle", unread: true, subagents: [] }],
+] as const;
+
+for (const view of ["overview", "inside", "machines"] as const)
+  for (const [name, state] of ON_SCREEN)
+    test(`${view}: the ${name} ring of the chat you are in flashes, and no other, until you leave`, () => {
+      const orbit = open();
+      orbit.show(project(view, true, false, state));
+      visit("b2");
+      assert.deepEqual(flashing(orbit), [true, false]);
+      visit("b9");
+      assert.deepEqual(flashing(orbit), [false, true]);
+      visit();
+      assert.deepEqual(flashing(orbit), [false, false]);
+    });
+
+for (const view of ["overview", "inside", "machines"] as const)
+  test(`${view}: a waiting ring flashes the same whether or not its chat is on screen`, () => {
+    const orbit = open();
+    orbit.show(project(view, true, false, { waiting: true }));
+    for (let i = 0; i < 8; i++) {
+      visit();
+      orbit.wait(330);
+      const away = strengths()[0];
+      visit("b2");
+      orbit.wait(0);
+      assert.equal(strengths()[0], away);
+    }
+    visit();
+  });
