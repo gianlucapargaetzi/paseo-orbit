@@ -355,3 +355,50 @@ test("a session a build started itself stays a shape", () => {
   assert.deepEqual([...spots.keys()], ["lead", "helper"]);
   assert.equal(builds.length, 1);
 });
+
+/** A build with a subagent, a task and a tool in use. */
+const loaded = (key: string, issue: number, over: object = {}) =>
+  build(key, issue, 2, {
+    tools: ["github"],
+    ...over,
+    children: [agent(`${key}/w0`), agent(`${key}/w1`), node(`${key}/task`, [], "task"), node(`${key}/sub`, [], "subagent")],
+  });
+const held = { tools: (n: any) => n.tools?.length ?? 0, pulls: (b: any) => ({ count: b.node.key === "b1" ? 1 : 0, in: 7, out: 25 }) };
+
+test("subagents, tasks and tools ride on their build's ring, each by its toggle, and pull requests always", () => {
+  for (const summed of combinations) {
+    const { builds, spots, sums } = layout([node("lead", [loaded("b1", 1)])], { ...views.large, ...held, summed });
+    const ring = builds[0]!;
+    assert.deepEqual(ring.leaves.map((leaf) => leaf.key), summed.subagents ? [] : ["b1/task", "b1/sub"], JSON.stringify(summed));
+    assert.deepEqual(ring.sums.map((sum) => sum.kind), [...(summed.tools ? ["tools"] : []), ...(summed.subagents ? ["tasks", "subagents"] : [])]);
+    assert.deepEqual(ring.services.map((service) => service.name), summed.tools ? [] : ["github"]);
+    assert.equal(ring.pulls.length, 1);
+    // All on the ring, no two in one place, and none of it a shape or symbol of the lead.
+    const riders = [...ring.dots, ...ring.leaves, ...ring.sums, ...ring.services, ...ring.pulls];
+    for (const rider of riders) assert.ok(Math.abs(Math.hypot(rider.x - ring.x, rider.y - ring.y) - ring.radius) < 1e-6);
+    assert.equal(new Set(riders.map((rider) => `${rider.x.toFixed(3)} ${rider.y.toFixed(3)}`)).size, riders.length);
+    assert.deepEqual([...spots.keys()], ["lead"]);
+    assert.deepEqual(sums, []);
+  }
+});
+
+test("a ring takes the room what rides on it needs", () => {
+  for (const summed of [combinations[0]!, combinations[7]!]) {
+    const { builds, spots } = layout([node("lead", [loaded("b1", 1), loaded("b2", 2), build("b3", 3, 1)])], { ...views.large, ...held, summed });
+    const size = (ring: (typeof builds)[number]) => Math.max(...[...ring.dots, ...ring.leaves, ...ring.sums, ...ring.services].map((rider) => rider.r));
+    for (let i = 1; i < builds.length; i++) assert.ok(builds[i]!.radius - builds[i - 1]!.radius >= size(builds[i]!) + size(builds[i - 1]!));
+    // The number of a pull request stands outside its ring, clear of the next.
+    assert.ok(builds[1]!.radius - builds[0]!.radius >= 25);
+    assert.ok(Math.hypot(builds[0]!.x, builds[0]!.y) - builds.at(-1)!.reach >= views.large.robot && spots.has("lead"));
+  }
+});
+
+test("what every attempt of an issue has rides on its ring, more than a full round closing up", () => {
+  const old = loaded("z-old", 3, { info: { createdAt: "2026-01-01T00:00:00Z" } });
+  const fresh = build("a-new", 3, 12, { info: { createdAt: "2026-02-01T00:00:00Z" }, tools: ["github"] });
+  const { builds } = layout([node("lead", [old, fresh])], { ...views.large, ...held, summed: combinations[0]! });
+  const ring = builds[0]!;
+  assert.deepEqual([ring.dots.length, ring.leaves.length, ring.services.length], [12, 2, 1]);
+  const riders = [...ring.dots, ...ring.leaves, ...ring.services];
+  assert.equal(new Set(riders.map((rider) => `${rider.x.toFixed(3)} ${rider.y.toFixed(3)}`)).size, riders.length);
+});

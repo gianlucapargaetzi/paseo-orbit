@@ -20,16 +20,27 @@ let circles: { x: number; y: number; r: number; sweep: number; color: string }[]
 let scale = 1;
 /** The straight lines of the last frame. */
 let lines: { from: number[]; to: number[] }[] = [];
+/** The violet wireframes and the texts of the last frame. */
+let wires: { x: number; y: number }[] = [];
+let texts: { text: string; x: number; y: number }[] = [];
 let frame: (now: number) => void = () => {};
 const context = () => {
   let arc: Omit<(typeof circles)[number], "color"> | null = null;
   let pen = [0, 0];
+  let path: number[][] = [];
   const ctx = nothing({
-    beginPath: () => (arc = null),
-    moveTo: (x: number, y: number) => (pen = [x, y]),
-    lineTo: (x: number, y: number) => lines.push({ from: pen, to: (pen = [x, y]) }),
+    beginPath: () => ((arc = null), (path = [])),
+    moveTo: (x: number, y: number) => path.push((pen = [x, y])),
+    lineTo: (x: number, y: number) => (lines.push({ from: pen, to: (pen = [x, y]) }), path.push(pen)),
+    fillText: (text: string, x: number, y: number) => texts.push({ text, x, y }),
     arc: (x: number, y: number, r: number, from: number, to: number) => (arc = { x, y, r, sweep: (to - from) / (Math.PI * 2) }),
-    stroke: () => arc && ["#ffa257", "#d9ccff"].includes(ctx.strokeStyle) && circles.push({ ...arc, color: ctx.strokeStyle }),
+    stroke: () => {
+      if (arc && ["#ffa257", "#d9ccff"].includes(ctx.strokeStyle)) circles.push({ ...arc, color: ctx.strokeStyle });
+      else if (!arc && path.length && ctx.strokeStyle === "#d9ccff") {
+        const mean = (i: number) => path.reduce((sum, point) => sum + point[i]!, 0) / path.length;
+        wires.push({ x: mean(0), y: mean(1) });
+      }
+    },
     setTransform: (a: number) => a !== 1 && (scale = a),
     measureText: () => ({ width: 10 }),
   });
@@ -92,6 +103,8 @@ function open() {
     wait(ms: number) {
       circles = [];
       lines = [];
+      wires = [];
+      texts = [];
       frame((now += ms));
       return now;
     },
@@ -246,3 +259,68 @@ for (const view of ["overview", "inside", "machines"] as const)
             assert.equal(orbit.click(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r), `${key} ${i}`);
           }
       });
+
+/** A lead with one build that has two agents, a task, a subagent, a tool in use and a pull request. */
+function loaded(view: View, summed: { subagents: boolean; tools: boolean; workflow: boolean }) {
+  const url = "https://github.com/me/shop/pull/12";
+  const base = { status: "running", waiting: false, parentHost: null };
+  const steps = ["0", "1"].map((id) => ({ id, label: `step ${id}`, run: "r", state: "running", going: true }));
+  const sessions = [
+    { ...base, id: "lead", workspaceId: "lead", title: "Lead", parentId: null, role: "project-lead", subagents: [] },
+    {
+      ...base, id: "b2", workspaceId: "b2", title: "Build #2", parentId: "lead", role: null,
+      subagents: [{ id: "sub", label: "helper", running: true }, ...workflowSteps({ "orbit.steps": steps }, "running")],
+      tasks: [{ id: "task", label: "watch" }],
+      tools: ["github"],
+      created: [url],
+    },
+  ];
+  const workspaces = sessions.map((s) => ({ id: s.id, name: s.title, status: "running" }));
+  const pulls = [{ repo: "me/shop", branch: "feat/2-a", number: 12, title: "A", checks: "success", state: "open", url }];
+  const tree = buildTree([{ serverId: "a", label: "a", sessions, workspaces, pulls }], "a");
+  const center = view === "inside" ? tree[0]! : null;
+  return {
+    bodies: center ? center.children : view === "machines" ? [...tree, ...buildTree([host2()], "b")] : tree,
+    center,
+    busy: true,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      perMachine: view === "machines",
+      summariseSubagents: summed.subagents,
+      summariseTools: summed.tools,
+      summariseWorkflow: summed.workflow,
+    },
+  };
+}
+
+for (const view of ["overview", "inside", "machines"] as const)
+  test(`${view}: what a build has rides on its ring, each kind by its toggle`, () => {
+    const orbit = open();
+    for (const bits of [0, 1, 2, 3, 4, 5, 6, 7, 0]) {
+      const summed = { subagents: !!(bits & 1), tools: !!(bits & 2), workflow: !!(bits & 4) };
+      const where = JSON.stringify(summed);
+      orbit.show(loaded(view, summed));
+      for (let i = 0; i < 100; i++) orbit.wait(50);
+      const now = orbit.wait(16);
+      const ring = whole().find((c) => c.r > 14)!;
+      const place = (i: number) => ({ x: ring.x + Math.cos(stepAngle(i, now)) * ring.r, y: ring.y + Math.sin(stepAngle(i, now)) * ring.r });
+      const at = (i: number) => (spot: { x: number; y: number }) => Math.hypot(spot.x - place(i).x, spot.y - place(i).y) < 0.5;
+      const symbol = (i: number, color: string) => circles.some((c) => c.color === color && c.r < 14 && at(i)(c));
+      // After the two agents: what is in full (task, subagent), then the symbols (tools, tasks, subagents), then tools in full.
+      const tool = summed.tools && summed.subagents ? 2 : 4;
+      assert.equal(wires.some(at(tool)), true, `${where}: tool`);
+      assert.equal(symbol(tool, "#d9ccff"), summed.tools, `${where}: tool symbol`);
+      const first = summed.tools && summed.subagents ? 3 : 2;
+      for (const i of [first, first + 1]) assert.equal(symbol(i, "#ffa257"), summed.subagents, `${where}: symbol ${i}`);
+      // The number stands outside the ring, at the end of the row.
+      const number = texts.find((t) => t.text === "#12")!;
+      assert.ok(number, `${where}: pull request`);
+      const turn = Math.atan2(number.y - ring.y, number.x - ring.x) - stepAngle(5, now);
+      assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 0.2, `${where}: number at ${turn}`);
+      assert.ok(Math.hypot(number.x - ring.x, number.y - ring.y) > ring.r, `${where}: number outside`);
+      if (!summed.subagents && view !== "machines") {
+        const click = (i: number) => orbit.click(place(i).x, place(i).y);
+        assert.deepEqual([click(first), click(first + 1)], ["watch", "helper"], where);
+      }
+    }
+  });
