@@ -48,3 +48,14 @@ test("pull requests keep their places when one is merged, and open ones are show
   // Only four fit: a merged one gives way to the open ones.
   assert.deepEqual(numbers(placed([pull(1), pull(5, "merged"), pull(2), pull(3), pull(4, "draft")])), [4, 3, 2, 1]);
 });
+
+test("pull requests with equal numbers from two repositories keep their places", () => {
+  const pull = (repo: string, state = "open") => ({ number: 3, state, url: `https://github.com/o/${repo}/pull/3` });
+  const urls = (pulls: { url?: string }[]) => pulls.map((p) => p.url);
+  const [a, b] = [pull("a"), pull("b")];
+  assert.deepEqual(urls(placed([b, a])), urls(placed([a, b])));
+  assert.deepEqual(urls(placed([b, pull("a", "merged")])), urls(placed([a, b])));
+  // Five for four places: the same one of the two gets the last, whatever the order.
+  const full = [4, 5, 6].map((number) => ({ number, state: "open", url: `u${number}` }));
+  assert.deepEqual(urls(placed([...full, b, a])), urls(placed([a, b, ...full])));
+});

@@ -64,11 +64,12 @@ const SHOWN = 4;
 
 /**
  * The pull requests a shape shows, in the order they circle it. Open ones are picked first;
- * their places go by number, so none moves over when one is merged.
+ * their places go by number, then address, so none moves over when one is merged.
  */
-export function placed<T extends { state: string; number?: number }>(pulls: readonly T[]): T[] {
+export function placed<T extends { state: string; number?: number; url?: string }>(pulls: readonly T[]): T[] {
   const open = (p: T) => Number(p.state === "open" || p.state === "draft");
-  const newest = (a: T, b: T) => (b.number ?? 0) - (a.number ?? 0);
+  // Two repositories can have the same number.
+  const newest = (a: T, b: T) => (b.number ?? 0) - (a.number ?? 0) || (a.url ?? "").localeCompare(b.url ?? "");
   return [...pulls]
     .sort((a, b) => open(b) - open(a) || newest(a, b))
     .slice(0, SHOWN)

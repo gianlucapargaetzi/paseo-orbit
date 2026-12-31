@@ -2,6 +2,7 @@ import { serviceOf } from "../client/tools.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { details } from "../client/hover.ts";
+import { shownMoons } from "../client/layout.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
 import { buildTree, dropFinished, findDirector, type HostData, dropIdle, needingYou, onlyActive, pathTo, type Session } from "../client/model.ts";
 
@@ -222,4 +223,32 @@ test("a session that appears or disappears does not swap the order of the others
     const data = relisted(busy()).map((h) => ({ ...h, sessions: h.sessions.filter((s) => s.id !== gone), workspaces: h.workspaces.filter((w) => w.id !== gone) }));
     assert.deepEqual(order(data).filter((k) => k !== "a:w"), before.filter((k) => k !== `a:${gone}` && k !== "a:w"), gone);
   }
+});
+
+// The views with fixed places draw what circles a body as moons: by machine, and beside steps.
+const moons = (closed: string[], max: number) => {
+  const status = (id: string) => ({ status: closed.includes(id) ? "closed" : "idle" });
+  const child = (id: string) => session(id, { parentId: "d", ...status(id) });
+  const inside = (id: string) => session(id, { workspaceId: "w", ...status(id) });
+  const tree = buildTree([host("a", [session("d"), child("1"), child("2"), child("3"), inside("x"), inside("y")], { d: "D", w: "W" })], "a");
+  return ["a:d", "a:w"].map((key) => shownMoons(tree.find((n) => n.key === key)!, max).map((n) => n.key));
+};
+
+test("child sessions and a workspace's sessions keep their order when one closes", () => {
+  assert.deepEqual(moons(["1", "x"], 12), moons([], 12));
+});
+
+test("with more than fit, the active ones are shown, still in their order", () => {
+  const [all] = moons([], 12);
+  const [shown] = moons([all![0]!.slice(2)], 2);
+  assert.deepEqual(shown, all!.slice(1));
+});
+
+test("a session that appears or disappears does not swap the other moons", () => {
+  const inD = (ids: string[]) => {
+    const sessions = [session("d"), ...ids.map((id) => session(id, { parentId: "d" }))];
+    return shownMoons(buildTree([host("a", sessions, {})], "a")[0]!, 12).map((n) => n.key);
+  };
+  const all = inD(["1", "2", "3"]);
+  assert.deepEqual(inD(["1", "3"]), all.filter((key) => key !== "a:2"));
 });
