@@ -154,3 +154,46 @@ test("every step of a run is taken in by its pull request, however many there ar
   // The one next to the pull request goes first.
   assert.ok(absorbing(7, 8, 0.3) > absorbing(0, 8, 0.3));
 });
+
+test("a lead and its sessions stay clear of the figure and each other", () => {
+  // As the sidebar draws them, at its usual and at its least height, then the narrow and the full view.
+  const views = {
+    sidebar: { width: 530, height: 475, robot: 55, grow: 1.35, trim: 0.85 },
+    short: { width: 530, height: 330, robot: 52, grow: 1.35, trim: 0.85 },
+    narrow: { width: 440, height: 600, robot: 60, compact: true },
+    full: { width: 760, height: 600, robot: 67 },
+  };
+  const pulled = new Set(["c0", "c2"]);
+  // How far a pull request circling a session reaches, as the engine reckons it.
+  const outer = (of: { key: string }, own: number, run: number, bare: boolean) =>
+    pulled.has(of.key) ? (bare ? own * 1.6 : own * 2.2 * 0.55 + 34) : 0;
+  for (let n = 1; n <= 6; n++) {
+    const kids = Array.from({ length: n }, (_, i) => node(`c${i}`));
+    const bodies = [node("lead", [...kids, node("task", [], "task")]), node("other")];
+    for (const [view, box] of Object.entries(views))
+      for (let now = 0; now < 120_000; now += 499) {
+        const { spots, bare } = layout(bodies, { ...box, textSize: 12, textWidth, now, outer });
+        const family = [...spots.values()].filter((spot) => spot.key !== "other");
+        const where = `${n} in ${view} at ${now}`;
+        for (const spot of spots.values()) {
+          const reach = Math.max(spot.r, outer(spot.node, spot.r, 0, bare.has(spot.key)));
+          const clear = Math.hypot(spot.x, spot.y) - reach - box.robot;
+          assert.ok(clear >= 12, `${where}: ${spot.key} is ${clear.toFixed(1)} off the figure`);
+          const past = Math.max(Math.abs(spot.x) + reach - box.width / 2, Math.abs(spot.y) + reach - box.height / 2);
+          assert.ok(past <= 0, `${where}: ${spot.key} is ${past.toFixed(1)} past the edge`);
+          // Simplified rather than tiny.
+          assert.ok(spot.node.kind !== "session" || spot.r >= 6.5, `${where}: ${spot.key} has radius ${spot.r.toFixed(1)}`);
+        }
+        for (const a of family)
+          for (const b of family) assert.ok(a === b || apart(a, b), `${where}: ${a.key} and ${b.key}`);
+      }
+  }
+});
+
+test("pull requests keep their numbers until space gets tight", () => {
+  const kids = (n: number) => [node("lead", Array.from({ length: n }, (_, i) => node(`c${i}`)))];
+  const outer = (of: { key: string }, own: number, _run: number, bare: boolean) => (of.key === "c0" ? (bare ? own * 1.6 : own * 1.2 + 34) : 0);
+  const simple = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, textSize: 12, textWidth, now: 0, outer }).bare.has("c0");
+  assert.equal(simple(1), false);
+  assert.equal(simple(6), true);
+});
