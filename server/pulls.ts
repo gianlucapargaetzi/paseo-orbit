@@ -61,6 +61,9 @@ export function toPull(repo: string, raw: any): RepoPull {
 export const current = (raw: any, since: number) =>
   raw.state === "OPEN" || Date.parse(raw.mergedAt ?? raw.closedAt ?? "") >= since;
 
+/** Both answers, each pull request once: one merged between the two questions is in both. */
+export const latest = (open: any[], closed: any[]) => [...new Map([...open, ...closed].map((raw) => [raw.number, raw])).values()];
+
 async function ask(repo: string, list: List) {
   const fields = "number,title,state,isDraft,url,headRefName,mergedAt,closedAt,statusCheckRollup";
   const gh = (...more: string[]) =>
@@ -68,7 +71,7 @@ async function ask(repo: string, list: List) {
       ({ stdout }) => JSON.parse(stdout) as any[],
     );
   try {
-    const all = [...(await gh("--state", "open", "--limit", "30")), ...(await gh("--state", "closed", "--limit", "15"))];
+    const all = latest(await gh("--state", "open", "--limit", "30"), await gh("--state", "closed", "--limit", "15"));
     const since = Date.now() - 24 * 3_600_000;
     list.value = all.filter((raw) => current(raw, since)).map((raw) => toPull(repo, raw));
   } catch (error) {
