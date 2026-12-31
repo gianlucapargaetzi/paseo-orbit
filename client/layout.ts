@@ -17,14 +17,20 @@ const TITLE_CHARS = 16;
 const EDGE = 10;
 /** A title spans at most this many radians. */
 const TITLE_ARC = 3.4;
+/** How slowly shapes rearrange, in ms: most of the way after half a second, all but there after one and a half. */
+const GLIDE_MS = 200;
 
 export type Placed = { key: string; node: Node; x: number; y: number; r: number; depth: number };
 export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; steps: (Placed & { angle: number })[] };
 export type Title = { key: string; node: Node; text: string; x: number; y: number; radius: number };
 export type Link = { from: Placed; to: Placed };
 export type Layout = { spots: Map<string, Placed>; runs: Run[]; titles: Title[]; links: Link[] };
-/** What is kept between frames, so a change of size glides instead of jumping. */
-export type Memory = { ks: Map<string, number>; angles: Map<string, number> };
+type Spring = { x: number; v: number };
+type Point = { x: number; y: number };
+/** What is left of a jump, round what the shape circles, and where it was last shown. */
+type Offset = { r: Spring; a: Spring; shown: Point };
+/** What is kept between frames, so shapes glide to new places and sizes instead of jumping. */
+export type Memory = { ks: Map<string, Spring>; offsets: Map<string, Offset>; cast: string };
 export type Input = {
   width: number;
   height: number;
@@ -44,8 +50,8 @@ export type Input = {
   extra?(node: Node): number;
   /** How far out those reach, for a body of radius `own` whose runs reach `run`; 0 without any. */
   outer?(node: Node, own: number, run: number): number;
-  /** 0..1: how far to move towards a new size in this frame. */
-  ease?: number;
+  /** Milliseconds since the last frame; without, everything is placed at once. */
+  elapsed?: number;
 };
 
 type Shape = {
@@ -93,6 +99,19 @@ export const stepAngle = (i: number, now: number) => now / 3500 - TAU / 4 + (i *
  */
 export const absorbing = (i: number, n: number, k: number) =>
   Math.max(0, Math.min(1, (k - (n > 1 ? (0.5 * (n - 1 - i)) / (n - 1) : 0)) / 0.5));
+
+/**
+ * A critically damped spring towards `to`: it starts and stops softly, and keeps its speed
+ * when a second change arrives on the way.
+ */
+function spring(s: Spring, to: number, ms: number) {
+  const t = ms / GLIDE_MS;
+  const d = s.x - to;
+  const b = s.v + d;
+  s.x = to + (d + b * t) * Math.exp(-t);
+  s.v = (s.v - b * t) * Math.exp(-t);
+  return s.x;
+}
 
 export const titleText = (name: string) =>
   (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
@@ -174,13 +193,13 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   const out: Layout = { spots: new Map(), runs: [], titles: [], links: [] };
   if (!bodies.length) return out;
   const target = fit(bodies, input);
-  const { memory, now } = input;
-  const ease = input.ease ?? 1;
-  const glide = (from: number | undefined, to: number) => (from === undefined ? to : from + (to - from) * ease);
+  const { now, elapsed } = input;
+  const memory = elapsed === undefined ? undefined : input.memory;
   const ks = bodies.map((node, i) => {
-    const k = glide(memory?.ks.get(node.key), target.ks[i]!);
-    memory?.ks.set(node.key, k);
-    return k;
+    if (!memory) return target.ks[i]!;
+    const s = memory.ks.get(node.key) ?? { x: target.ks[i]!, v: 0 };
+    memory.ks.set(node.key, s);
+    return spring(s, target.ks[i]!, elapsed!);
   });
 
   const shapes = bodies.map((node, i) => measure(node, 0, target.unit, ks[i]!, input));
@@ -194,18 +213,49 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   const wide = shapes.map((s) => 2 * Math.asin(Math.min(1, (s.r + 4) / orbit)));
   const spare = Math.max(0, TAU - wide.reduce((a, b) => a + b, 0)) / shapes.length;
 
+  // Who is there and how much room each takes: when that changes, shapes may jump, while all
+  // other movement is continuous.
+  const cast = (s: Shape): string => `${s.node.key}:${Math.round(s.r)}(${s.kids.map(cast)})`;
+  const present = memory ? bodies.map((node) => cast(measure(node, 0, 1, 1, input))).join() : "";
+  const changed = !!memory && memory.cast !== present;
+  if (memory) memory.cast = present;
+  const offsets = new Map<string, Offset>();
+  /**
+   * Where to show a shape that belongs at (`x`, `y`) from `centre`. After a jump it glides there
+   * round the centre, so it does not cut through what it circles.
+   */
+  const settle = (key: string, centre: Point, x: number, y: number) => {
+    const home = { x: centre.x + x, y: centre.y + y };
+    if (!memory) return { ...home, turn: 0 };
+    const r = Math.hypot(x, y);
+    const a = Math.atan2(y, x);
+    const o = memory.offsets.get(key) ?? { r: { x: 0, v: 0 }, a: { x: 0, v: 0 }, shown: home };
+    if (changed) {
+      const dx = o.shown.x - centre.x;
+      const dy = o.shown.y - centre.y;
+      const was = Math.atan2(dy, dx);
+      o.r.x = Math.hypot(dx, dy) - r;
+      // The short way round.
+      o.a.x = Math.atan2(Math.sin(was - a), Math.cos(was - a));
+    }
+    const turn = spring(o.a, 0, elapsed!);
+    const out = r + spring(o.r, 0, elapsed!);
+    o.shown = { x: centre.x + Math.cos(a + turn) * out, y: centre.y + Math.sin(a + turn) * out };
+    offsets.set(key, o);
+    return { ...o.shown, turn };
+  };
+
   const place = (node: Node, x: number, y: number, r: number, angle: number): Placed => {
     const spot = { key: node.key, node, x, y, r, depth: (Math.sin(angle) + 1) / 2 };
     out.spots.set(node.key, spot);
     return spot;
   };
-  const put = (shape: Shape, cx: number, cy: number, angle: number, base: number, k: number) => {
+  const put = (shape: Shape, centre: Point, cx: number, cy: number, angle: number, base: number, k: number) => {
     // An only child lies along the orbit, its parent on the other side.
     const along = angle + TAU / 4;
-    const x = cx - Math.cos(along) * shape.shift;
-    const y = cy - Math.sin(along) * shape.shift;
+    const { x, y, turn } = settle(shape.node.key, centre, cx - Math.cos(along) * shape.shift, cy - Math.sin(along) * shape.shift);
     // Without a size of its own there is no body, only what circles the point.
-    const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle) : null;
+    const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle + turn) : null;
     const step = target.unit * k * SIZE.step;
     shape.leaves.forEach((leaf, i) => {
       const a = around(i, shape.leaves.length + (input.extra?.(shape.node) ?? 0), now);
@@ -222,7 +272,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     if (shape.title) out.titles.push({ key: shape.node.key, node: shape.node, ...shape.title, x, y });
     shape.kids.forEach((kid, i) => {
       const a = shape.shift ? along : now / 9000 + (i / shape.kids.length) * TAU + base;
-      const child = put(kid, x + Math.cos(a) * shape.orbit, y + Math.sin(a) * shape.orbit, a, base, k);
+      const child = put(kid, { x, y }, Math.cos(a) * shape.orbit, Math.sin(a) * shape.orbit, a, base, k);
       if (spot && child) out.links.push({ from: spot, to: child });
     });
     return spot;
@@ -230,16 +280,12 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
 
   let from = 0;
   shapes.forEach((shape, i) => {
-    const key = shape.node.key;
-    const before = memory?.angles.get(key);
-    let to = from + wide[i]! / 2;
-    // The short way round.
-    if (before !== undefined) to = before + Math.atan2(Math.sin(to - before), Math.cos(to - before));
-    const base = glide(before, to);
-    memory?.angles.set(key, base);
+    const base = from + wide[i]! / 2;
     from += wide[i]! + spare;
     const a = base + now / 16000 + 2.4;
-    put(shape, Math.cos(a) * rx, Math.sin(a) * ry, a, base, ks[i]!);
+    put(shape, { x: 0, y: 0 }, Math.cos(a) * rx, Math.sin(a) * ry, a, base, ks[i]!);
   });
+  // Whoever left is forgotten, so a return does not start from an old place.
+  if (memory) memory.offsets = offsets;
   return out;
 }
