@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { readRun, readSteps } from "../helper/server/steps.ts";
-import { buildTree, chain, dropFinished, hasSteps, needingYou, onlyActive, seats, workflowSteps } from "../client/model.ts";
+import { buildTree, chain, dropFinished, hasSteps, needingYou, onlyActive, workflowSteps } from "../client/model.ts";
 
 const line = (o: object) => JSON.stringify(o);
 const started = (agentId: string, label: string, key = label) => line({ type: "started", key, agentId, label, phase: "P" });
@@ -80,17 +80,6 @@ test("the steps of one run are chained in start order", () => {
     "h",
   )[0]!.children;
   assert.deepEqual(chain(children).map(([from, to]) => from.name + to.name), ["ab", "bd"]);
-});
-
-test("steps sit close together, others share the rest of the ring", () => {
-  const node = (step: boolean) => ({ step }) as any;
-  assert.deepEqual(seats([node(false), node(false)], 0.5), [0, Math.PI]);
-  assert.deepEqual(seats([node(true), node(true), node(true)], 0.5), [0, 0.5, 1]);
-  const [other, first, second] = seats([node(false), node(true), node(true)], 0.5);
-  assert.equal(second! - first!, 0.5);
-  assert.equal(other, 0.5 + (Math.PI * 2 - 0.5) / 2);
-  const many = seats(Array.from({ length: 20 }, () => node(true)), 0.5);
-  assert.ok(many[19]! < Math.PI * 2);
 });
 
 test("the running run and then the newest survive the cap, whatever the folders are called", async () => {

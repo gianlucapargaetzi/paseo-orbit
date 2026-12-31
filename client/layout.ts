@@ -76,6 +76,14 @@ export const leavesOf = (node: Node) =>
     .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
     .slice(0, PLACES);
 
+/** The runs that get a circle, each with the steps shown on it: the latest of both. */
+export function runsOf(node: Node): [string, Node[]][] {
+  const grouped = new Map<string, Node[]>();
+  for (const child of node.children)
+    if (child.step) grouped.set(child.run ?? "", [...(grouped.get(child.run ?? "") ?? []), child]);
+  return [...grouped].slice(-MAX_RUNS).map(([run, steps]) => [run, steps.slice(-PLACES)]);
+}
+
 /** Where the `i`th step of a run is: one place after another from the top, the whole row circling. */
 export const stepAngle = (i: number, now: number) => now / 3500 - TAU / 4 + (i * TAU) / PLACES;
 
@@ -103,14 +111,11 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
   const leaves = leavesOf(node);
-  const grouped = new Map<string, Node[]>();
-  for (const child of node.children)
-    if (child.step) grouped.set(child.run ?? "", [...(grouped.get(child.run ?? "") ?? []), child]);
   const leafRing = own + step + 5 * u;
-  const runs = [...grouped].slice(-MAX_RUNS).map(([run, steps], i) => ({
+  const runs = runsOf(node).map(([run, steps], i) => ({
     run,
     radius: leafRing + (i + (leaves.length ? 1 : 0)) * (2 * step + 3 * u),
-    steps: steps.slice(-PLACES),
+    steps,
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
   const local = Math.max(outer ? outer + step : own, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0) ?? 0);
