@@ -29,3 +29,13 @@ test("after its burst a merged one is not shown once more, when only the animati
   assert.equal(dissolves("closed", true), true);
   assert.equal(dissolves("open", false), false);
 });
+
+// The sidebar and the screen ask on their own, so one can lag behind the other.
+test("an outdated open answer after the merge does not start the burst again", () => {
+  const see = watchEnds();
+  const pull = { url: "u", state: "open" };
+  see(pull, 0, false);
+  assert.equal(see({ ...pull, state: "merged" }, 100, false).burst, 100);
+  see(pull, 200, false);
+  assert.equal(see({ ...pull, state: "merged" }, 300, false).burst, 100);
+});

@@ -76,9 +76,12 @@ export function watchEnds() {
   return function see(pull: { url?: string; number?: number; state: string }, time: number, instant: boolean) {
     const key = pull.url ?? String(pull.number);
     const before = states.get(key);
-    states.set(key, pull.state);
     const running = pull.state === "open" || pull.state === "draft";
-    if (running) ends.delete(key);
+    // A merge is final: an open answer after it is outdated.
+    if (!(running && before === "merged")) states.set(key, pull.state);
+    if (running) {
+      if (before !== "merged") ends.delete(key);
+    }
     else if (before && before !== pull.state) {
       const merged = pull.state === "merged";
       ends.set(key, { burst: merged ? time : -Infinity, until: time + (merged ? BURST_MS : 0) });
