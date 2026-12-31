@@ -9,7 +9,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { layout, shownMoons, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
-import { hasLeadLine, hasSteps, type Node, type Pull, type State } from "./model";
+import { atWork, hasSteps, lineBetween, looksInside, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -381,7 +381,7 @@ export function createEngine(
     if (node.host) lines.push(`on ${node.host}`);
     for (const child of node.children.slice(0, MAX_MOONS)) lines.push(`↳ ${child.name.slice(0, 50)}`);
     if (node.children.length > MAX_MOONS) lines.push(`↳ ${node.children.length - MAX_MOONS} more`);
-    lines.push(node.children.length ? "click to look inside" : "click to open");
+    lines.push(looksInside(node) ? "click to look inside" : "click to open");
     return lines.join("\n");
   }
 
@@ -769,7 +769,7 @@ export function createEngine(
   }
 
   /** From a director to one of its leads: a solid line, faint, so it reads as a tie and not as work. */
-  function drawTie(ctx: any, toX: number, toY: number) {
+  function drawTie(ctx: any, fromX: number, fromY: number, toX: number, toY: number) {
     const cx = view.width / 2 / view.scale;
     const cy = full.height / 2 / view.scale;
     ctx.save();
@@ -777,13 +777,11 @@ export function createEngine(
     ctx.globalAlpha = 0.5;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
+    ctx.moveTo(cx + fromX, cy + fromY);
     ctx.lineTo(cx + toX, cy + toY);
     ctx.stroke();
     ctx.restore();
   }
-
-  const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
   /** A shape that is not one of the orbit's bodies: it circles one. */
   function drawSmall(node: Node, x: number, y: number, depth: number, size: number, i: number, time: number) {
@@ -991,8 +989,10 @@ export function createEngine(
   function drawArranged(plan: Layout, time: number) {
     const middle = middleOf();
     for (const { from, to } of plan.links) {
-      if (linked(to.node)) drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
-      else {
+      const kind = lineBetween(from.node, to.node);
+      if (kind === "wait") drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
+      else if (kind === "tie") drawTie(far.getContext("2d"), from.x, from.y, to.x, to.y);
+      else if (kind === "faint") {
         const ctx = far.getContext("2d");
         ctx.save();
         ctx.strokeStyle = "#7fdcff";
@@ -1114,7 +1114,7 @@ export function createEngine(
     const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>
       run.steps.forEach((spot, i) => {
-        if (linked(spot.node)) drawLink(far.getContext("2d"), cm.x, cm.y, spot.x, spot.y, spot.node, time);
+        if (atWork(spot.node)) drawLink(far.getContext("2d"), cm.x, cm.y, spot.x, spot.y, spot.node, time);
         drawSmall(spot.node, spot.x, spot.y, spot.depth, size, i, time);
       }),
     );
@@ -1122,8 +1122,8 @@ export function createEngine(
     const outer = runs.at(-1)?.radius;
     others.forEach((moon, i) => {
       const angle = around(i, others.length + more, time, 2200);
-      // A session with steps under it sits further out, to leave room for its own ring.
-      const out = hasSteps(moon) ? 1.7 : 1;
+      // A session with steps or sessions under it sits further out, to leave room for its own ring.
+      const out = hasSteps(moon) || moon.children.some((c) => c.kind === "session") ? 1.7 : 1;
       let x = cm.x + Math.cos(angle) * (outer ? outer + size : cm.size * 1.25) * out;
       let y = cm.y + Math.sin(angle) * (outer ? outer + size : cm.size * 0.7) * out;
       // A ring of rings can reach past the edge of a narrow view.
@@ -1134,9 +1134,11 @@ export function createEngine(
         y = Math.max(-halfH, Math.min(halfH, y));
       }
       const depth = (Math.sin(angle) + 1) / 2;
-      if (linked(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
+      const kind = lineBetween(node, moon);
+      if (kind === "wait") drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
+      else if (kind === "tie") drawTie(far.getContext("2d"), cm.x, cm.y, x, y);
       drawSmall(moon, x, y, depth, size, i, time);
-      // Its steps are shown from here too, so a build is seen without looking inside anything.
+      // What circles it is shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
   }
@@ -1326,10 +1328,8 @@ export function createEngine(
       fx.seen(cm.id, cm);
       targets.push({ node, x: cm.x, y: cm.y, reach: cm.size, solid: cm.size / SIZE_PER_RADIUS });
       // Looking inside a session, the link starts at the figure.
-      if (linked(node) && scene.center?.children.some((c) => c.key === node.key))
+      if (atWork(node) && scene.center?.children.some((c) => c.key === node.key))
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
-      // A director is joined to each of its live leads, whatever they do.
-      else if (hasLeadLine(scene.center, node)) drawTie(far.getContext("2d"), cm.x, cm.y);
       if (!plan) drawMoons(cm, node, now);
     }
     // The layout draws its own circles.
@@ -1469,7 +1469,7 @@ export function createEngine(
       const chat =
         !!node.open.agentId &&
         (node.state === "waiting" || ((small || handlers.tapOpens) && node.children.every((c) => c.kind === "subagent" || c.kind === "task")));
-      if (node.children.length && !chat) handlers.onDrill(node.key);
+      if (looksInside(node) && !chat) handlers.onDrill(node.key);
       else handlers.onOpen(node);
       return;
     }

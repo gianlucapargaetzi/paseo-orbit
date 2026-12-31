@@ -3,13 +3,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropDonePulls, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, sceneBodies, seenWorking } from "./model";
+import { buildTree, dropDonePulls, dropFinished, dropIdle, needingYou, type Node, onlyActive, seenWorking } from "./model";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
 import { starsToday } from "./day";
 import { useHostData } from "./useHostData";
 
-/** The orbit, always in the sidebar: what is active now, under the director if there is one. */
+/** The orbit, always in the sidebar: what is active now. */
 export function SidebarOrbit({ host, currentScreen, openScreen }: PluginSidebarItemProps) {
   // The full screen shows the same, so the small one steps aside.
   if (Platform.OS !== "web" || currentScreen?.screenId === "orbit") return null;
@@ -55,21 +55,12 @@ function Mini({
   const scene = useMemo(() => {
     const kept = dropDonePulls(all, (Number(settings.keepMerged) || 3) * 60_000, Date.now());
     const tree = dropIdle(onlyActive(kept, true), Number(settings.hideIdle) * 60_000, Date.now());
-    const center = findDirector(tree);
-    // A director never hides the other sessions, so they circle it too.
-    const shown = sceneBodies(tree, center);
-    // Whatever waits for you blinks here, also when it sits deeper or outside the director.
+    // Whatever waits for you blinks here, also when it was left out above.
     const seen = new Set<string>();
     const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
-    shown.forEach(see);
-    if (center) see(center);
-    const bodies = [...shown, ...needingYou(all).filter((node) => !seen.has(node.key))];
-    return {
-      bodies,
-      center,
-      settings,
-      busy: (center ? [center] : bodies).some((node) => node.state === "working"),
-    };
+    tree.forEach(see);
+    const bodies = [...tree, ...needingYou(all).filter((node) => !seen.has(node.key))];
+    return { bodies, center: null, settings, busy: bodies.some((node) => node.state === "working") };
   }, [all, settings]);
 
   useEffect(() => {

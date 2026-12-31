@@ -39,7 +39,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Room**: every body gets as much of the orbit as what circles it, so shapes do not overlap on the full screen; a family too large for its place shrinks by itself and never reaches the figure. Where it would get small, it is summarised first: its tools, then its background tasks, subagents and workflow each become one small ring (a dot per member, an arc per step), on one circle with the pull requests, which always stay single with their number. Point at the session for the counts. With room again they open up. The sidebar draws shapes larger (sessions a little less than what circles them), so in busy scenes they may touch, and its last pixels fade out on every side.
 - **Workspaces with several sessions**: the sessions circle each other, with the workspace name curved round them and nothing in the middle.
 - **Roles**: a session labelled `orbit.role` `director` or `project-lead` is gold with a soft glow, also when idle (red and green still win).
-- **Director**: a director is the figure in the middle. Each live project lead under it is joined to it by a solid line, and it leaves the lead's line when the lead is detached or ends; a lead on a host that is not reachable has no line. The director never hides the other sessions: they circle it too.
+- **Director**: a director is a session in the orbit like any other, and the sessions attached to it circle it, each with its own builds circling itself. A solid line joins it to each live project lead (dashed while the lead works); a detached lead goes back to the orbit, and a lead on a host that is not reachable has no line. The figure never stands for the director, so a click on it opens its chat.
 - **Projects**: a faint colour cloud lies behind each family, one colour per Paseo project. With more than six projects some share a colour.
 - **Context**: a light inside each session grows as its context fills, and pulses white above 85%.
 - **Waiting**: the figure turns to the session waiting for you, one after another when there are several.
@@ -99,7 +99,7 @@ The tree comes from agent labels, so it works across hosts:
 | `orbit.parent-agent-id`, `orbit.parent-server-id` | the same, for an agent that starts workers: Paseo refuses the `paseo.*` ones from an agent |
 | `orbit.role` | `director`, `project-lead`, `issue-lead`, `engineer` |
 
-A session is a square antiprism, a subagent a tetrahedron, a workflow step a diamond, a background task a ball; a role picks another solid. With a `director` present, the screen opens on it.
+A session is a square antiprism, a subagent a tetrahedron, a workflow step a diamond, a background task a ball; a role picks another solid.
 
 Paseo does **not** set the parent labels on a worker started on another host (tested with 0.22.4), so whoever starts it passes them:
 

@@ -14,6 +14,15 @@ export const LINK_LABEL = "orbit.parent-agent-id";
 export const LINK_HOST_LABEL = "orbit.parent-server-id";
 /** Set on an agent to place it in the company: director, project-lead, issue-lead, engineer. */
 export const ROLE_LABEL = "orbit.role";
+
+/** Where a session hangs in the tree and what it is there, read from its labels. */
+export function readLabels(labels: Record<string, string> | null | undefined): Pick<Session, "parentId" | "parentHost" | "role"> {
+  return {
+    parentId: labels?.[PARENT_LABEL] ?? labels?.[LINK_LABEL] ?? null,
+    parentHost: labels?.[PARENT_HOST_LABEL] ?? labels?.[LINK_HOST_LABEL] ?? null,
+    role: labels?.[ROLE_LABEL] ?? null,
+  };
+}
 /** Roles whose title is always written over their session, with or without sessions under it. */
 const ROLE_TITLE: Record<string, string> = { director: "director", "project-lead": "project lead" };
 
@@ -340,35 +349,26 @@ export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   return [];
 }
 
-export function findDirector(nodes: readonly Node[]): Node | null {
-  for (const node of nodes) {
-    if (node.role === "director") return node;
-    const below = findDirector(node.children);
-    if (below) return below;
-  }
-  return null;
+/** A director's leads circle it in the orbit, so it is never the figure: its chat is what a click opens. */
+export const looksInside = (node: Node) => node.children.length > 0 && node.role !== "director";
+
+/** The way to the node the figure stands for; empty for everything, which a view opens on. */
+export function viewPath(tree: readonly Node[], focus: string | null | undefined): Node[] {
+  const path = pathTo(tree, focus ?? null);
+  return path.at(-1)?.role === "director" ? [] : path;
 }
 
-/** The nodes outside the way to `key`: its siblings and everything beside its ancestors. */
-function beside(nodes: readonly Node[], key: string): Node[] {
-  return nodes.flatMap((node) => {
-    if (node.key === key) return [];
-    return pathTo(node.children, key).length ? beside(node.children, key) : [node];
-  });
-}
+/** A session at work, which whoever started it waits for. */
+export const atWork = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
 /**
- * What circles the figure. A director never hides the other sessions: they stay beside it,
- * and its own children, the leads among them, orbit it too.
+ * The line from a session to one circling it: `wait` while that one is at work, else a `tie`
+ * from a director to a live project lead, and a `faint` one between any others.
  */
-export function sceneBodies(tree: readonly Node[], center: Node | null): Node[] {
-  if (!center) return [...tree];
-  return center.role === "director" ? [...center.children, ...beside(tree, center.key)] : center.children;
-}
-
-/** Whether a line joins the figure, a director, to this lead: a live project lead under it. */
-export function hasLeadLine(center: Node | null, node: Node): boolean {
-  return center?.role === "director" && node.role === "project-lead" && node.state !== "inactive" && center.children.some((c) => c.key === node.key);
+export function lineBetween(from: Node, to: Node): "wait" | "tie" | "faint" | null {
+  if (atWork(to)) return "wait";
+  if (from.role !== "director") return "faint";
+  return to.role === "project-lead" && to.state !== "inactive" ? "tie" : null;
 }
 
 /** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
