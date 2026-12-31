@@ -85,6 +85,8 @@ export type HostData = {
   sessions: Session[];
   /** Only the screen's own host asks for them. */
   pulls?: RepoPull[];
+  /** The latest merged and closed ones, further back than `pulls` and never drawn. */
+  ended?: RepoPull[];
 };
 
 export type Target = { serverId: string; agentId?: string; workspaceId?: string };
@@ -92,6 +94,10 @@ export type Node = {
   key: string;
   info?: Info;
   pulls?: Pull[];
+  /** Merged and closed pull requests of its own that are not drawn any more. */
+  past?: Pull[];
+  /** A build whose pull request is open: it stays however quiet it is. */
+  held?: boolean;
   created?: string[];
   /** The name of the host it runs on, the screen's own included. */
   machine?: string;
@@ -328,7 +334,7 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   const checkouts = new Map<string, Checkout>();
   for (const host of hosts)
     for (const w of host.workspaces) if (w.checkout) checkouts.set(keyOf(host.serverId, w.id), w.checkout);
-  return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost);
+  return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost, hosts.flatMap((h) => h.ended ?? []));
 }
 
 /** Whether workflow steps hang under a node, at any depth. */
@@ -361,6 +367,47 @@ export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): 
     const kept = node.pulls?.filter((pull) => pull.doneAt === undefined || now - pull.doneAt < ms);
     if (node.kind === "pull" && !kept?.length) return [];
     return [{ ...node, pulls: kept?.length ? kept : undefined, children: dropDonePulls(node.children, ms, now) }];
+  });
+}
+
+/** What the pull request of a build was last seen as. */
+export type Fate = "open" | "merged";
+/** How many builds are remembered. */
+const FATES = 200;
+
+/**
+ * The lifetime of the rings. The builds of an issue share one: an open pull request of theirs
+ * holds them all, a merged one takes away those that are finished and were there when it was
+ * merged. `fates` is kept by the caller, so that a ring does not go because GitHub does not
+ * answer, nor come back once GitHub stops listing its merge.
+ */
+export function dropMerged(nodes: readonly Node[], fates: Map<string, Fate>): Node[] {
+  const issues = new Map<number, Node[]>();
+  for (const node of nodes) if (node.issue !== undefined) issues.set(node.issue, [...(issues.get(node.issue) ?? []), node]);
+  const held = new Set<Node>();
+  for (const attempts of issues.values()) {
+    const pulls = attempts.flatMap((node) => [...(node.pulls ?? []), ...(node.past ?? [])]);
+    const merged = pulls.filter((p) => p.state === "merged");
+    const merges = new Set(merged.map((p) => p.url));
+    // An answer older than the merge may still call it open.
+    const open = pulls.some((p) => (p.state === "open" || p.state === "draft") && !merges.has(p.url));
+    const until = Math.max(...merged.map((p) => p.doneAt ?? Infinity));
+    for (const node of attempts) {
+      if (open) fates.set(node.key, "open");
+      else if (merged.length) {
+        if (!(Date.parse(node.info?.createdAt ?? "") > until)) fates.set(node.key, "merged");
+      } else if (pulls.some((p) => p.state === "closed") && fates.get(node.key) === "open") fates.delete(node.key);
+    }
+    if (attempts.some((node) => fates.get(node.key) === "open")) attempts.forEach((node) => held.add(node));
+  }
+  for (const key of [...fates.keys()].slice(0, -FATES)) fates.delete(key);
+  return nodes.flatMap((node) => {
+    const children = dropMerged(node.children, fates);
+    const finished = node.state === "idle" || node.state === "inactive";
+    // What a build started itself is a shape of its own, and stays one.
+    if (node.issue !== undefined && finished && fates.get(node.key) === "merged")
+      return children.filter((child) => child.kind === "session");
+    return [{ ...node, held: held.has(node) || undefined, children }];
   });
 }
 
@@ -400,6 +447,7 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
         node.going ||
         node.unread ||
         node.pulls ||
+        node.held ||
         node.children.some((child) => !kept(child)),
     );
 }
@@ -418,7 +466,7 @@ export function dropIdle(nodes: readonly Node[], ms: number, now: number): Node[
   return nodes.flatMap((node) => {
     if (node.kind !== "session" && node.kind !== "workspace") return [node];
     const children = dropIdle(node.children, ms, now);
-    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pulls;
+    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pulls && !node.held;
     // A workspace says nothing about its age, so an idle one without sessions goes at once.
     const old = node.kind === "workspace" || now - lastActive(node) >= ms;
     if (resting && old && !children.some((c) => c.kind === "session" || c.state === "working")) return [];

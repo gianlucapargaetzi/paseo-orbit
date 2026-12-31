@@ -181,6 +181,7 @@ export function useHostData(screenHost: string): HostsState {
         label,
         sessions,
         pulls: found?.pulls,
+        ended: found?.ended,
         workspaces: open
           .map((w) => ({
             checkout: found?.checkouts[w.workspaceDirectory],

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropDonePulls, dropFinished, dropIdle, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { buildTree, dropDonePulls, dropFinished, dropIdle, dropMerged, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
 import { starsToday } from "./day";
@@ -49,7 +50,7 @@ function Mini({
   }, []);
 
   const all = useMemo(
-    () => dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()),
+    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates)),
     [hosts, screenHost],
   );
   const scene = useMemo(() => {

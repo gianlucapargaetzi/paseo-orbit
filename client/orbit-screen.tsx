@@ -10,6 +10,7 @@ import {
   countStates,
   dropFinished,
   dropDonePulls, dropIdle,
+  dropMerged,
   findDirector,
   type Node,
   onlyActive,
@@ -17,6 +18,7 @@ import {
   seenWorking,
   type Target,
 } from "./model";
+import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
 import { useHostData } from "./useHostData";
 import { starsToday } from "./day";
@@ -74,7 +76,7 @@ function Orbit({
   nav.current = navigation;
 
   const all = useMemo(
-    () => dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()),
+    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates)),
     [hosts, screenHost],
   );
   const fresh = useMemo(
