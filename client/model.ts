@@ -319,35 +319,6 @@ export function hasSteps(node: Node): boolean {
   return node.children.some((child) => child.step || hasSteps(child));
 }
 
-/** Each step of a workflow run paired with the one started after it. `nodes` keep start order. */
-export function chain(nodes: readonly Node[]): [Node, Node][] {
-  const last = new Map<string, Node>();
-  return nodes.flatMap((node) => {
-    if (!node.step) return [];
-    const before = last.get(node.run ?? "");
-    last.set(node.run ?? "", node);
-    return before ? [[before, node] as [Node, Node]] : [];
-  });
-}
-
-/**
- * The angle of each node on a ring, from the first step on. Workflow steps stay together, at
- * most `gap` apart, and the others share what is left. Without steps all are spread evenly.
- */
-export function seats(nodes: readonly Node[], gap: number): number[] {
-  const steps = nodes.filter((n) => n.step).length;
-  const others = nodes.length - steps;
-  const full = Math.PI * 2;
-  const apart = Math.min(gap, full / nodes.length);
-  const span = Math.max(0, steps - 1) * apart;
-  let step = 0;
-  let other = 0;
-  return nodes.map((n) => {
-    if (n.step) return step++ * apart;
-    return steps ? span + ++other * ((full - span) / (others + 1)) : other++ * (full / others);
-  });
-}
-
 /** The way from the top to a node, the node last; empty when it is not there. */
 export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   for (const node of nodes) {
