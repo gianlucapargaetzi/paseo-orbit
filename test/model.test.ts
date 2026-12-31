@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { details } from "../client/hover.ts";
 import { shownMoons } from "../client/layout.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
-import { buildTree, dropFinished, findDirector, type HostData, dropIdle, needingYou, onlyActive, pathTo, type Session } from "../client/model.ts";
+import { buildTree, dropFinished, findDirector, hasLeadLine, type HostData, dropIdle, needingYou, onlyActive, pathTo, sceneBodies, type Session } from "../client/model.ts";
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   id,
@@ -251,4 +251,65 @@ test("a session that appears or disappears does not swap the other moons", () =>
   };
   const all = inD(["1", "2", "3"]);
   assert.deepEqual(inD(["1", "3"]), all.filter((key) => key !== "a:2"));
+});
+
+// A director is the figure; its leads are joined to it by a line, and nothing else is hidden.
+const company = (over: { leads?: Partial<Session>[]; others?: Session[] } = {}) => {
+  const leads = over.leads ?? [{ id: "l1" }, { id: "l2" }];
+  const sessions = [
+    session("d", { role: "director", workspaceId: "dw" }),
+    ...leads.map((lead) => session(lead.id!, { role: "project-lead", parentId: "d", parentHost: "a", ...lead })),
+    ...(over.others ?? [session("o1"), session("o2")]),
+  ];
+  const names: Record<string, string> = { d: "Director", dw: "Director", o1: "O1", o2: "O2" };
+  for (const lead of leads) names[lead.id!] = `L${lead.id!.slice(1)}`;
+  return buildTree([host("a", sessions, names)], "a");
+};
+
+test("a director's leads are joined to it, and the other sessions stay shown", () => {
+  const tree = company();
+  const center = findDirector(tree)!;
+  const shown = sceneBodies(tree, center).map((n) => n.name);
+  for (const name of ["L1", "L2", "O1", "O2"]) assert.ok(shown.includes(name), `${name} is shown`);
+  assert.deepEqual(center.children.filter((c) => hasLeadLine(center, c)).map((c) => c.name).sort(), ["L1", "L2"]);
+});
+
+test("a director without leads is shown alone with the others, and no line", () => {
+  const tree = company({ leads: [] });
+  const center = findDirector(tree)!;
+  assert.deepEqual(center.children, []);
+  assert.deepEqual(sceneBodies(tree, center).map((n) => n.name).sort(), ["O1", "O2"]);
+});
+
+test("without a director nothing changes: the whole tree is shown", () => {
+  const tree = buildTree([host("a", [session("o1"), session("o2")], { o1: "O1", o2: "O2" })], "a");
+  assert.deepEqual(sceneBodies(tree, null), tree);
+});
+
+test("a lead that ends loses its line but stays a body", () => {
+  const tree = company({ leads: [{ id: "l1", status: "closed" }, { id: "l2" }] });
+  const center = findDirector(tree)!;
+  assert.deepEqual(center.children.filter((c) => hasLeadLine(center, c)).map((c) => c.name), ["L2"]);
+  assert.ok(sceneBodies(tree, center).some((n) => n.name === "L1"));
+});
+
+test("a lead on a host that is not reachable gets no line and no error", () => {
+  const data = host("a", [session("d", { role: "director" }), session("o1")], { d: "Director", o1: "O1" });
+  const tree = buildTree([data, host("b", [], {})], "a");
+  const center = findDirector(tree)!;
+  const lost = session("l9", { role: "project-lead", parentId: "d", parentHost: "c" });
+  const withLost = buildTree([data, { ...host("b", [lost], { l9: "Lost" }) }], "a");
+  assert.ok(withLost.some((n) => n.name === "Lost"), "a lead whose parent host is not listed is shown at the top");
+  assert.deepEqual(findDirector(withLost)!.children, []);
+  assert.deepEqual(sceneBodies(tree, center).map((n) => n.name), ["O1"]);
+});
+
+test("a line goes only to a lead, not to a session the director started", () => {
+  const tree = company({ leads: [{ id: "l1" }] });
+  const center = findDirector(tree)!;
+  const started = session("x", { parentId: "d", parentHost: "a" });
+  const withStarted = buildTree([host("a", [session("d", { role: "director" }), started], { d: "D", x: "X" })], "a");
+  const direct = findDirector(withStarted)!.children[0]!;
+  assert.equal(hasLeadLine(findDirector(withStarted)!, direct), false);
+  assert.equal(hasLeadLine(center, center.children[0]!), true);
 });
