@@ -522,9 +522,8 @@ for (const place of ["beside a chat", "nested", "under a director", "deep under 
         const orbit = open();
         orbit.show(scene);
         orbit.wait(16);
-        const rings = circles.filter((c) => c.color === color && c.r > 14 && c.sweep > 0.999);
         // The director's own run is summarised, so every circle this large is a ring.
-        assert.equal(new Set(rings.map((c) => c.r)).size, 1);
+        assert.equal(ringsIn(circles.filter((c) => c.color === color)), 1);
       });
     }
 
@@ -538,4 +537,45 @@ test("sidebar: a waiting chat, or a build without a lead, deeper than what is dr
     const scene = sidebar([{ id: "top" }, { id: "mid", parent: "top" }, { id: "low", parent: "mid", title, waiting: true }]);
     assert.deepEqual(scene.bodies.map((body) => body.key), ["a:top", "a:low"]);
   }
+});
+
+/** How many rings a frame shows: one stroked twice, as a lit one is, counts once. */
+const ringsIn = (frame: typeof circles) =>
+  new Set(frame.filter((c) => c.r > 14 && c.sweep > 0.999).map((c) => `${c.x.toFixed(3)} ${c.y.toFixed(3)} ${c.r.toFixed(3)}`)).size;
+
+/** A lead that needs you itself, so it may be added as a shape of its own, rings and all. */
+const LEADS = {
+  "nested": [{ id: "top" }, { id: "lead", parent: "top" }],
+  "two levels down": [{ id: "top" }, { id: "mid", parent: "top" }, { id: "lead", parent: "mid" }],
+  "below a waiting chat": [{ id: "top" }, { id: "mid", parent: "top" }, { id: "low", parent: "mid", waiting: true }, { id: "lead", parent: "low" }],
+  "deep under a director": [{ id: "boss", role: "director" }, { id: "top", parent: "boss" }, { id: "mid", parent: "top" }, { id: "lead", parent: "mid" }],
+  "outside a director": [{ id: "boss", role: "director" }, { id: "lead" }],
+  "nested outside a director": [{ id: "boss", role: "director" }, { id: "top" }, { id: "lead", parent: "top" }],
+} satisfies Record<string, Member[]>;
+
+for (const [place, around] of Object.entries(LEADS))
+  for (const [leadName, leadState] of STATES.slice(0, 2))
+    for (const [name, state] of STATES) {
+      // Outside the director, a working build of its lead is on the lead's ring like the others.
+      test(`sidebar: a ${name} build of a ${leadName} lead ${place} is one ring and no shape`, () => {
+        const members = around.map((m) => (m.id === "lead" ? { ...m, role: "project-lead", ...leadState } : m));
+        const scene = sidebar([...members, { id: "build", parent: "lead", title: "Build #5", ...state }]);
+        assert.deepEqual(scene.bodies.filter((body) => body.key === "a:build"), []);
+        const orbit = open();
+        orbit.show(scene);
+        orbit.wait(16);
+        assert.equal(ringsIn(circles), 1);
+      });
+    }
+
+test("sidebar: a lead shown a second time, as it needs you, keeps what its build started", () => {
+  const { bodies } = sidebar([
+    { id: "top" },
+    { id: "mid", parent: "top" },
+    { id: "lead", parent: "mid", role: "project-lead", waiting: true },
+    { id: "build", parent: "lead", title: "Build #5" },
+    { id: "review", parent: "build" },
+  ]);
+  const again = bodies.find((body) => body.key === "a:lead")!;
+  assert.deepEqual(again.children.map((c) => c.key), ["a:review"]);
 });

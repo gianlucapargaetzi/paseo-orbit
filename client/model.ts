@@ -514,13 +514,27 @@ export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle
   const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
   shown.forEach(see);
   if (center) see(center);
-  // A build is on its lead's ring however deep the lead is shown, so it is never a shape too.
+  // A build is on its lead's ring however deep the lead is shown, so it is drawn there only.
   const ringed = (node: Node) => {
     if (node.issue !== undefined) seen.add(node.key);
     node.children.forEach(ringed);
   };
   shown.forEach(ringed);
+  // An extra shape draws all under it too, so it leaves out the rings drawn already. What
+  // such a build started is a shape of its own, and stays.
+  const once = (node: Node): Node => ({
+    ...node,
+    children: node.children.flatMap((child) => {
+      if (child.issue === undefined) return [once(child)];
+      if (seen.has(child.key)) return child.children.filter((c) => c.kind === "session").map(once);
+      seen.add(child.key);
+      return [once(child)];
+    }),
+  });
+  // One after the other: each may bring along the ring of one that follows.
+  const extra: Node[] = [];
+  for (const node of needingYou(all)) if (!seen.has(node.key)) extra.push(once(node));
   // Under a director, pull requests without a session of their own stay in sight.
   const loose = center ? tree.filter((node) => node.kind === "pull") : [];
-  return { bodies: [...shown, ...loose, ...needingYou(all).filter((node) => !seen.has(node.key))], center };
+  return { bodies: [...shown, ...loose, ...extra], center };
 }
