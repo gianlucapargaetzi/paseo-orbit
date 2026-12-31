@@ -9,7 +9,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites } from "./satellites.web";
 import { details } from "./hover";
 import { layout, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
-import { chain, hasSteps, type Node, type Pull, type State } from "./model";
+import { hasSteps, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -753,29 +753,6 @@ export function createEngine(
     ctx.restore();
   }
 
-  /** The thread through a workflow's steps; dashes run into the one at work. */
-  function drawChain(ctx: any, nodes: readonly Node[], at: Map<string, { x: number; y: number }>, time: number) {
-    const cx = view.width / 2 / view.scale;
-    const cy = full.height / 2 / view.scale;
-    for (const [from, to] of chain(nodes)) {
-      const a = at.get(from.key);
-      const b = at.get(to.key);
-      if (!a || !b) continue;
-      const working = to.state === "working";
-      ctx.save();
-      ctx.strokeStyle = working ? "#ffa257" : "#7fdcff";
-      ctx.globalAlpha = working ? 0.85 : 0.35;
-      ctx.lineWidth = 1;
-      if (working) ctx.setLineDash([3, 4]);
-      ctx.lineDashOffset = -time / 60;
-      ctx.beginPath();
-      ctx.moveTo(cx + a.x, cy + a.y);
-      ctx.lineTo(cx + b.x, cy + b.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
   const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
   /** A shape that is not one of the orbit's bodies: it circles one. */
@@ -1041,17 +1018,14 @@ export function createEngine(
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
     const runs = ring(node, cm.x, cm.y, cm.size * 1.25, cm.size * 0.4, time);
-    const steps = node.children.filter((c) => c.step);
     const others = node.children
       .filter((c) => !c.step)
       .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
       .slice(0, MAX_MOONS);
     const more = extraOf(node, time);
-    const at = new Map<string, { x: number; y: number }>();
     const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>
       run.steps.forEach((spot, i) => {
-        at.set(spot.key, spot);
         if (linked(spot.node)) drawLink(far.getContext("2d"), cm.x, cm.y, spot.x, spot.y, spot.node, time);
         drawSmall(spot.node, spot.x, spot.y, spot.depth, size, i, time);
       }),
@@ -1077,7 +1051,6 @@ export function createEngine(
       // Its steps are shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
-    drawChain(far.getContext("2d"), steps, at, time);
   }
 
   /** A faint cloud behind each family, in its project's colour. */
@@ -1274,8 +1247,6 @@ export function createEngine(
       drawArranged(plan, now);
       drawTitles(overlay, plan);
     }
-    // Looking inside a session, its steps are bodies themselves.
-    drawChain(far.getContext("2d"), scene.bodies, new Map(orbitFrame.crew.map((cm: any) => [cm.id, cm])), now);
     const middle = { x: view.width / 2 / view.scale, y: full.height / 2 / view.scale };
     if (machines.length > 1) {
       overlay.fillStyle = "#8b95ab";

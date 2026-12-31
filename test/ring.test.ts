@@ -18,11 +18,16 @@ const nothing = (own: Record<string, any> = {}): any =>
 /** The step circles of the last frame, and the scale the canvases are drawn at. */
 let circles: { x: number; y: number; r: number; sweep: number }[] = [];
 let scale = 1;
+/** The straight lines of the last frame. */
+let lines: { from: number[]; to: number[] }[] = [];
 let frame: (now: number) => void = () => {};
 const context = () => {
   let arc: (typeof circles)[number] | null = null;
+  let pen = [0, 0];
   const ctx = nothing({
     beginPath: () => (arc = null),
+    moveTo: (x: number, y: number) => (pen = [x, y]),
+    lineTo: (x: number, y: number) => lines.push({ from: pen, to: (pen = [x, y]) }),
     arc: (x: number, y: number, r: number, from: number, to: number) => (arc = { x, y, r, sweep: (to - from) / (Math.PI * 2) }),
     stroke: () => arc && ctx.strokeStyle === "#ffa257" && circles.push(arc),
     setTransform: (a: number) => a !== 1 && (scale = a),
@@ -85,6 +90,7 @@ function open() {
     set: (view: View, n: number) => engine.set(scene(view, n)),
     wait(ms: number) {
       circles = [];
+      lines = [];
       frame((now += ms));
       return now;
     },
@@ -124,3 +130,18 @@ test("the circle is there while a run still opens into its first steps", () => {
   orbit.wait(900);
   assert.equal(whole().length, 1);
 });
+
+for (const view of ["overview", "inside", "machines"] as const)
+  for (const n of [2, 4])
+    test(`${view}: no line joins the ${n} steps`, () => {
+      const orbit = open();
+      orbit.set(view, n);
+      const now = orbit.wait(16);
+      const [ring] = whole();
+      /** Whether a point is the middle of a step. */
+      const step = ([x, y]: number[]) =>
+        Array.from({ length: n }, (_, i) => stepAngle(i, now)).some(
+          (angle) => Math.hypot(ring!.x + Math.cos(angle) * ring!.r - x!, ring!.y + Math.sin(angle) * ring!.r - y!) < 0.5,
+        );
+      assert.deepEqual(lines.filter((line) => step(line.from) && step(line.to)), []);
+    });

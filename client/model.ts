@@ -319,17 +319,6 @@ export function hasSteps(node: Node): boolean {
   return node.children.some((child) => child.step || hasSteps(child));
 }
 
-/** Each step of a workflow run paired with the one started after it. `nodes` keep start order. */
-export function chain(nodes: readonly Node[]): [Node, Node][] {
-  const last = new Map<string, Node>();
-  return nodes.flatMap((node) => {
-    if (!node.step) return [];
-    const before = last.get(node.run ?? "");
-    last.set(node.run ?? "", node);
-    return before ? [[before, node] as [Node, Node]] : [];
-  });
-}
-
 /** The way from the top to a node, the node last; empty when it is not there. */
 export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   for (const node of nodes) {
