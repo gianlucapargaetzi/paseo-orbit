@@ -510,7 +510,7 @@ export function createEngine(
     const services = settings.tools && !given ? (node?.tools ?? []) : [];
     // With a run's circle there, they ride on it and take no place among the rest.
     // A summarised run has no circle to ride on.
-    const summed = level >= 4 && (node?.children.filter((child) => child.step).length ?? 0) > 1;
+    const summed = level >= 4 && !!node?.children.some((child) => child.step);
     const onRun = pulls.length > 0 && !summed && !!node?.children.some((child) => child.step);
     return { pulls, services, moons, onRun, total: moons + (onRun ? 0 : pulls.length) + services.length };
   }

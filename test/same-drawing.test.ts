@@ -42,3 +42,16 @@ test("sessions with the same content are drawn the same way, whichever lead they
   });
   assert.deepEqual(drawn("build-28"), drawn("build-78"));
 });
+
+test("a workflow of one step is summarised along with the longer ones", () => {
+  const sessions = [
+    session("lead", null, "project-lead"),
+    session("first-step", "lead", null, 0),
+    ...["a", "b", "c", "d", "e", "f"].map((id) => session(id, "lead", null, 3)),
+  ];
+  const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
+  const out = layout(sceneBodies(tree, findDirector(tree)), { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true });
+  const summarised = (id: string) => out.sums.some((sum) => sum.owner === `h:${id}` && sum.kind === "workflow");
+  assert.equal(summarised("a"), true);
+  assert.equal(summarised("first-step"), true);
+});
