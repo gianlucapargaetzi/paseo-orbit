@@ -54,7 +54,7 @@ Archived sessions and workspaces are left out. A finished subagent stays for a f
 
 ## Sidebar overview
 
-A small orbit sits at the bottom of the sidebar, on a night sky, with what is active now; drag the bar above it to resize it. Green shapes have an answer you have not read yet; they turn blue once you open them. Red ones wait for your permission (blinking, with a light) or failed. A click on a waiting one goes to its chat. The chat you are in flashes slowly; on a host without the plugin, a workspace with several chat tabs flashes as a whole. Orange sessions work. A click opens it, or looks inside on the full screen. Hide it under Settings > Sidebar ("Orbit overview").
+A small orbit sits at the bottom of the sidebar, on a night sky, with what is active now; drag the bar above it to resize it. Green shapes have an answer you have not read yet; they turn blue once you open them. Red ones wait for your permission (blinking, with a light) or failed. What waits for you or failed is shown here also when it sits deeper or outside the director; an issue build whose project lead is shown, however deep, stays its ring and is no shape besides. A click on a waiting one goes to its chat. The chat you are in flashes slowly; on a host without the plugin, a workspace with several chat tabs flashes as a whole. Orange sessions work. A click opens it, or looks inside on the full screen. Hide it under Settings > Sidebar ("Orbit overview").
 
 ## Effects and settings
 
