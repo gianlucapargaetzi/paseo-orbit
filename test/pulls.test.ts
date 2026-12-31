@@ -39,3 +39,25 @@ test("whoever opened it holds it, before branch and name, and may hold several",
   assert.deepEqual(maker.pulls.map((p: any) => p.number), [34, 35]);
   assert.equal(tree.length, 2);
 });
+
+test("a checkout on the wip branch of its issue still holds it", () => {
+  const at = (branch: string, repo = "github.com/me/shop") => ({ repo, branch });
+  const feat = node("f", "a", { kind: "workspace", project: "shop-c" });
+  const fix = node("x", "b", { kind: "workspace", project: "shop-d" });
+  const others = ["other issue", "other slug", "other repo", "no issue"].map((name) => node(name, name, { kind: "workspace" }));
+  const tree = attachPulls(
+    [feat, fix, ...others],
+    [pull(16, "feat/7-grouped-amounts"), pull(17, "fix/31-save"), pull(18, "feat/loose")],
+    new Map([
+      ["f", at("wip/7-grouped-amounts")],
+      ["x", at("wip/31-save")],
+      ["other issue", at("wip/8-grouped-amounts")],
+      ["other slug", at("wip/7-grouped")],
+      ["other repo", at("wip/7-grouped-amounts", "github.com/me/blog")],
+      ["no issue", at("wip/loose")],
+    ]),
+    "h",
+  );
+  assert.deepEqual([feat, fix, ...others].map((n) => n.pulls?.map((p: any) => p.number)), [[16], [17], undefined, undefined, undefined, undefined]);
+  assert.deepEqual(tree.slice(6).map((n) => n.name), ["#18 t"]);
+});
