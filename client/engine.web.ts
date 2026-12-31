@@ -8,7 +8,7 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
-import { layout, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
+import { layout, shownMoons, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
 import { hasSteps, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -1094,10 +1094,7 @@ export function createEngine(
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
     const runs = ring(node, cm.x, cm.y, cm.size * 1.25, cm.size * 0.4, time);
-    const others = node.children
-      .filter((c) => !c.step)
-      .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
-      .slice(0, MAX_MOONS);
+    const others = shownMoons(node, MAX_MOONS);
     const more = extraOf(node, time, 0);
     const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>

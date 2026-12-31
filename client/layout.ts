@@ -108,6 +108,17 @@ export const leavesOf = (node: Node) =>
     .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
     .slice(0, PLACES);
 
+/**
+ * The sessions, subagents and tasks that circle a body where no layout places them. With more
+ * than `max`, active ones are picked first; all keep their order, so none swaps when one ends.
+ */
+export function shownMoons(node: Node, max: number) {
+  const all = node.children.filter((c) => !c.step);
+  const active = (c: Node) => Number(c.state !== "inactive");
+  const picked = new Set([...all].sort((a, b) => active(b) - active(a)).slice(0, max));
+  return all.filter((c) => picked.has(c));
+}
+
 /** The runs that get a circle, each with the steps shown on it: the latest of both. */
 export function runsOf(node: Node): [string, Node[]][] {
   const grouped = new Map<string, Node[]>();
