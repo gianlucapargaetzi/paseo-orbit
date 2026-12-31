@@ -17,8 +17,19 @@ const TITLE_CHARS = 16;
 const EDGE = 10;
 /** Room that stays empty between the figure and every disc. */
 const CLEAR = 14;
-/** A disc that would have to shrink below this scale to fit is drawn simply instead. */
+/** Below this scale what circles a shape is summarised instead of shrinking further. */
 const TIGHT = 0.8;
+/** Summarised or not, no disc shrinks below this. */
+const LEAST = 0.6;
+/**
+ * What gives way as room runs out, one level after another: tools, background tasks, subagents
+ * and the workflow each become one symbol, and at the last level no room is kept for the
+ * numbers of pull requests.
+ */
+const ORDER = ["tools", "tasks", "subagents", "workflow"] as const;
+const LAST = ORDER.length + 1;
+/** A symbol's radius on a 500 high view. */
+const SUM = 9;
 /** A title spans at most this many radians. */
 const TITLE_ARC = 3.4;
 /** How slowly shapes rearrange, in ms: most of the way after half a second, all but there after one and a half. */
@@ -28,13 +39,17 @@ export type Placed = { key: string; node: Node; x: number; y: number; r: number;
 export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; steps: (Placed & { angle: number })[] };
 export type Title = { key: string; node: Node; text: string; x: number; y: number; radius: number };
 export type Link = { from: Placed; to: Placed };
-export type Layout = { spots: Map<string, Placed>; runs: Run[]; titles: Title[]; links: Link[]; bare: Set<string> };
+export type Layout = { spots: Map<string, Placed>; runs: Run[]; titles: Title[]; links: Link[]; sums: Sum[]; sizes: Map<string, Size> };
+/** One symbol for several of a kind; tools have no nodes, only a count. */
+export type Sum = { owner: string; kind: (typeof ORDER)[number]; members: Node[]; count: number; x: number; y: number; r: number };
+/** How simply a shape is drawn, how many places its leaves and symbols take, and the radius of their circle. */
+export type Size = { level: number; moons: number; ring: number };
 type Spring = { x: number; v: number };
 type Point = { x: number; y: number };
 /** What is left of a jump, round what the shape circles, and where it was last shown. */
 type Offset = { r: Spring; a: Spring; shown: Point };
 /** What is kept between frames, so shapes glide to new places and sizes instead of jumping. */
-export type Memory = { ks: Map<string, Spring>; offsets: Map<string, Offset>; cast: string };
+export type Memory = { ks: Map<string, Spring>; offsets: Map<string, Offset>; levels: Map<string, number>; cast: string };
 export type Input = {
   width: number;
   height: number;
@@ -51,12 +66,14 @@ export type Input = {
   trim?: number;
   memory?: Memory;
   /** How many circle a body that are not among its children: pull requests and services. */
-  extra?(node: Node): number;
+  extra?(node: Node, level: number): number;
+  /** How many external tools circle a body. */
+  tools?(node: Node): number;
   /**
    * How far out those reach, for a body of radius `own` whose runs reach `run`; 0 without any.
-   * `bare`: drawn simply, without the numbers of pull requests, so it shrinks with the body.
+   * `ring` is the circle of its symbols, 0 without one.
    */
-  outer?(node: Node, own: number, run: number, bare: boolean): number;
+  outer?(node: Node, own: number, run: number, level: number, ring: number): number;
   /** Milliseconds since the last frame; without, everything is placed at once. */
   elapsed?: number;
 };
@@ -65,6 +82,7 @@ type Shape = {
   node: Node;
   own: number;
   leaves: Node[];
+  sums: { kind: Sum["kind"]; members: Node[]; count: number }[];
   leafRing: number;
   runs: { run: string; radius: number; steps: Node[] }[];
   kids: Shape[];
@@ -72,7 +90,7 @@ type Shape = {
   /** How far the body sits from the middle of its disc: an only child takes the other side. */
   shift: number;
   title?: { text: string; radius: number };
-  bare: boolean;
+  level: number;
   /** The disc it needs, everything that circles it included. */
   r: number;
 };
@@ -127,88 +145,110 @@ export const titleText = (name: string) =>
 const isGroup = (node: Node) => node.kind === "session" || node.kind === "workspace";
 
 /** Sizes in final units for a scale of `k`; the title keeps its size whatever `k` is. */
-function measure(node: Node, depth: number, unit: number, k: number, input: Input, bare: boolean): Shape {
+function measure(node: Node, depth: number, unit: number, k: number, input: Input, level: number): Shape {
   const u = unit * k;
   // A workspace is no session: what is in it stands for itself.
   const inside = node.kind === "workspace" ? node.children.filter(isGroup) : [];
-  if (inside.length === 1) return measure(inside[0]!, depth, unit, k, input, bare);
-  if (inside.length) return couple(node, inside.map((child) => measure(child, depth, unit, k, input, bare)), u, input, bare);
-  const kids = node.children.filter(isGroup).map((child) => measure(child, depth + 1, unit, k, input, bare));
+  if (inside.length === 1) return measure(inside[0]!, depth, unit, k, input, level);
+  if (inside.length) return couple(node, inside.map((child) => measure(child, depth, unit, k, input, level)), u, input, level);
+  const kids = node.children.filter(isGroup).map((child) => measure(child, depth + 1, unit, k, input, level));
   const lead = depth === 0 && kids.length > 0;
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
-  const leaves = leavesOf(node);
-  const leafRing = own + step + 5 * u;
-  const runs = runsOf(node).map(([run, steps], i) => ({
+  // A kind gives way from its level on, and only where one symbol stands for more than one.
+  const sums: Shape["sums"] = [];
+  const gives = (kind: Sum["kind"], members: Node[], count = members.length) => {
+    const given = level > ORDER.indexOf(kind) && count > 1;
+    if (given) sums.push({ kind, members, count });
+    return given;
+  };
+  const all = leavesOf(node);
+  const tasks = all.filter((leaf) => leaf.kind === "task");
+  const subagents = all.filter((leaf) => leaf.kind !== "task");
+  gives("tools", [], input.tools?.(node) ?? 0);
+  const noTasks = gives("tasks", tasks);
+  const noSubagents = gives("subagents", subagents);
+  const leaves = all.filter((leaf) => !(leaf.kind === "task" ? noTasks : noSubagents));
+  const circles = runsOf(node);
+  const noRuns = gives("workflow", circles.flatMap(([, steps]) => steps));
+  const leafRing = own + (sums.length ? u * SUM : step) + 5 * u;
+  const runs = (noRuns ? [] : circles).map(([run, steps], i) => ({
     run,
     radius: leafRing + (i + (leaves.length ? 1 : 0)) * (2 * step + 3 * u),
     steps,
   }));
-  const outer = runs.at(-1)?.radius ?? (leaves.length ? leafRing : 0);
-  const local = Math.max(outer ? outer + step : own, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0, bare) ?? 0);
-  if (!kids.length) return { node, own, leaves, leafRing, runs, kids, orbit: 0, shift: 0, bare, r: local };
+  const outer = runs.at(-1)?.radius ?? (leaves.length || sums.length ? leafRing : 0);
+  const edge = outer ? outer + (sums.length && !runs.length ? u * SUM : step) : own;
+  const local = Math.max(edge, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0, level, sums.length ? leafRing : 0) ?? 0);
+  if (!kids.length) return { node, own, leaves, sums, leafRing, runs, kids, orbit: 0, shift: 0, level, r: local };
 
   const inner = local + u;
   const widest = Math.max(...kids.map((kid) => kid.r));
   // Side by side instead of all round: a chain of sessions grows by one disc a step, not two.
   if (kids.length === 1)
-    return { node, own, leaves, leafRing, runs, kids, orbit: inner + widest, shift: widest, bare, r: inner + widest + u };
+    return { node, own, leaves, sums, leafRing, runs, kids, orbit: inner + widest, shift: widest, level, r: inner + widest + u };
   const orbit = Math.max(
     inner + widest,
     kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
   );
-  return { node, own, leaves, leafRing, runs, kids, orbit, shift: 0, bare, r: orbit + widest + 2 * u };
+  return { node, own, leaves, sums, leafRing, runs, kids, orbit, shift: 0, level, r: orbit + widest + 2 * u };
 }
 
 /** Sessions of one workspace, round a point with nothing on it. */
-function couple(node: Node, kids: Shape[], u: number, input: Input, bare: boolean): Shape {
+function couple(node: Node, kids: Shape[], u: number, input: Input, level: number): Shape {
   const widest = Math.max(...kids.map((kid) => kid.r));
   const orbit = (widest + u) / Math.sin(Math.PI / kids.length);
   const text = titleText(node.name);
   const radius = Math.max(orbit + widest + 4 * u, input.textWidth(text) / TITLE_ARC);
   const r = input.compact ? orbit + widest : radius + input.textSize * 0.8 + 1;
-  return { node, own: 0, leaves: [], leafRing: 0, runs: [], kids, orbit, shift: 0, title: { text, radius }, bare, r };
+  return { node, own: 0, leaves: [], sums: [], leafRing: 0, runs: [], kids, orbit, shift: 0, title: { text, radius }, level, r };
 }
 
 /**
  * The largest scale for each disc at which all of them fit on one orbit round the figure.
- * A family too large for its place shrinks by itself: the others keep their size, and none
- * ever reaches the figure. Where that would make it small, it is first drawn simply.
+ * A family too large for its place is first drawn simpler and only then smaller, by itself: the
+ * others stay as they are. None ever reaches the figure.
  */
 function fit(bodies: readonly Node[], input: Input) {
   const grow = input.grow ?? 1;
   const unit = Math.min(1.25, Math.min(input.width, input.height) / 500) * grow;
-  // Grown shapes stop making room for each other early: the view fades what then reaches its edge.
-  const floor = grow > 1 ? 0.8 : undefined;
   const half = Math.min(input.width, input.height) / 2 - EDGE;
   const largest = (half - input.robot - CLEAR) / 2;
-  const own = bodies.map((node) => {
-    const shrink = (bare: boolean, least: number) => {
-      let k = 1;
-      while (k > least && measure(node, 0, unit, k, input, bare).r > largest) k -= 0.02;
-      return { k, bare, fits: measure(node, 0, unit, k, input, bare).r <= largest };
-    };
-    const full = shrink(false, TIGHT);
-    return full.fits ? full : shrink(true, 0.3);
-  });
-  const bare = own.map((o) => o.bare);
-  for (let most = 1; ; most -= 0.02) {
-    const ks = own.map((o) => Math.min(o.k, most));
-    const radii = bodies.map((node, i) => measure(node, 0, unit, ks[i]!, input, bare[i]!).r);
-    const widest = Math.max(0, ...radii);
-    const orbit = half - widest;
-    const used = radii.reduce((sum, r) => sum + 2 * Math.asin(Math.min(1, (r + 4) / Math.max(1, orbit))), 0);
-    // Below this nothing is legible, so discs may then touch.
-    if ((orbit - widest >= input.robot && used <= TAU) || most < (floor ?? 0.15)) return { unit, ks, bare };
+  const radius = (node: Node, k: number, level: number) => measure(node, 0, unit, k, input, level).r;
+  // Where all of them together are too many, all are drawn a level simpler.
+  for (let least = 0; ; least += 1) {
+    const own = bodies.map((node) => {
+      // Going back to more detail takes a little air to spare, so that nothing flickers.
+      const before = input.memory?.levels.get(node.key) ?? 0;
+      for (let level = least; ; level += 1) {
+        const bound = level === LAST ? LEAST : level < before ? TIGHT + 0.04 : TIGHT;
+        let k = 1;
+        while (k > bound && radius(node, k, level) > largest) k -= 0.02;
+        if (level === LAST || radius(node, k, level) <= largest) return { k, level };
+      }
+    });
+    const levels = own.map((o) => o.level);
+    for (let most = 1; ; most -= 0.02) {
+      const ks = own.map((o) => Math.min(o.k, most));
+      const radii = bodies.map((node, i) => radius(node, ks[i]!, levels[i]!));
+      const widest = Math.max(0, ...radii);
+      const orbit = half - widest;
+      const used = radii.reduce((sum, r) => sum + 2 * Math.asin(Math.min(1, (r + 4) / Math.max(1, orbit))), 0);
+      const fits = orbit - widest >= input.robot && used <= TAU;
+      // At the end grown shapes stop early, as the view fades what reaches its edge.
+      if (fits || (least >= LAST && most < (grow > 1 ? TIGHT : LEAST))) return { unit, ks, levels };
+      if (least < LAST && most < TIGHT) break;
+    }
   }
 }
 
 export function layout(bodies: readonly Node[], input: Input): Layout {
-  const out: Layout = { spots: new Map(), runs: [], titles: [], links: [], bare: new Set() };
+  const out: Layout = { spots: new Map(), runs: [], titles: [], links: [], sums: [], sizes: new Map() };
   if (!bodies.length) return out;
   const target = fit(bodies, input);
   const { now, elapsed } = input;
   const memory = elapsed === undefined ? undefined : input.memory;
+  bodies.forEach((node, i) => memory?.levels.set(node.key, target.levels[i]!));
   const ks = bodies.map((node, i) => {
     if (!memory) return target.ks[i]!;
     const s = memory.ks.get(node.key) ?? { x: target.ks[i]!, v: 0 };
@@ -216,7 +256,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     return spring(s, target.ks[i]!, elapsed!);
   });
 
-  const shapes = bodies.map((node, i) => measure(node, 0, target.unit, ks[i]!, input, target.bare[i]!));
+  const shapes = bodies.map((node, i) => measure(node, 0, target.unit, ks[i]!, input, target.levels[i]!));
   const widest = Math.max(...shapes.map((s) => s.r));
   const room = { x: input.width / 2 - widest - EDGE, y: input.height / 2 - widest - EDGE };
   // A view with no room at all: shapes keep off the figure and run into the edge.
@@ -230,7 +270,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   // Who is there and how much room each takes: when that changes, shapes may jump, while all
   // other movement is continuous.
   const cast = (s: Shape): string => `${s.node.key}:${Math.round(s.r)}(${s.kids.map(cast)})`;
-  const present = memory ? bodies.map((node, i) => cast(measure(node, 0, 1, 1, input, false)) + target.bare[i]).join() : "";
+  const present = memory ? bodies.map((node, i) => cast(measure(node, 0, 1, 1, input, 0)) + target.levels[i]).join() : "";
   const changed = !!memory && memory.cast !== present;
   if (memory) memory.cast = present;
   const offsets = new Map<string, Offset>();
@@ -265,16 +305,26 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     return spot;
   };
   const put = (shape: Shape, centre: Point, cx: number, cy: number, angle: number, base: number, k: number) => {
-    if (shape.bare) out.bare.add(shape.node.key);
     // An only child lies along the orbit, its parent on the other side.
     const along = angle + TAU / 4;
     const { x, y, turn } = settle(shape.node.key, centre, cx - Math.cos(along) * shape.shift, cy - Math.sin(along) * shape.shift);
     // Without a size of its own there is no body, only what circles the point.
     const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle + turn) : null;
     const step = target.unit * k * SIZE.step;
+    const moons = shape.leaves.length + shape.sums.length;
+    out.sizes.set(shape.node.key, { level: shape.level, moons, ring: shape.sums.length ? shape.leafRing : 0 });
+    const places = moons + (input.extra?.(shape.node, shape.level) ?? 0);
+    const on = (i: number) => {
+      const a = around(i, places, now);
+      return { a, x: x + Math.cos(a) * shape.leafRing, y: y + Math.sin(a) * shape.leafRing };
+    };
     shape.leaves.forEach((leaf, i) => {
-      const a = around(i, shape.leaves.length + (input.extra?.(shape.node) ?? 0), now);
-      place(leaf, x + Math.cos(a) * shape.leafRing, y + Math.sin(a) * shape.leafRing, step, a);
+      const at = on(i);
+      place(leaf, at.x, at.y, step, at.a);
+    });
+    shape.sums.forEach((sum, i) => {
+      const at = on(shape.leaves.length + i);
+      out.sums.push({ owner: shape.node.key, ...sum, x: at.x, y: at.y, r: target.unit * k * SUM });
     });
     for (const run of shape.runs) {
       const steps = run.steps.map((node, i) => {

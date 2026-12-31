@@ -37,6 +37,19 @@ export type Anchor = {
   pace: number;
 };
 
+/** A service's turning wireframe, in the context's stroke. */
+export function drawService(ctx: any, service: string, x: number, y: number, r: number, now: number) {
+  const turn = now / 700;
+  ctx.beginPath();
+  for (const line of SHAPES[service] ?? OCTA)
+    line.forEach(([a, b, c], i) => {
+      const X = a * Math.cos(turn) - c * Math.sin(turn);
+      const Z = a * Math.sin(turn) + c * Math.cos(turn);
+      ctx[i ? "lineTo" : "moveTo"](x + X * r, y + (b * Math.cos(0.45) - Z * Math.sin(0.45)) * r);
+    });
+  ctx.stroke();
+}
+
 export function createSatellites() {
   type Sat = { owner: string; service: string; born: number; gone?: number; slot?: number };
   const sats = new Map<string, Sat>();
@@ -92,18 +105,10 @@ export function createSatellites() {
           ctx.arc(x + ((sx - x) * d) / length, y + ((sy - y) * d) / length, 1.5, 0, TAU);
           ctx.fill();
         }
-        const turn = now / 700;
         const r = size * q;
         ctx.globalAlpha = q;
         ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        for (const line of SHAPES[sat.service] ?? OCTA)
-          line.forEach(([a, b, c], i) => {
-            const X = a * Math.cos(turn) - c * Math.sin(turn);
-            const Z = a * Math.sin(turn) + c * Math.cos(turn);
-            ctx[i ? "lineTo" : "moveTo"](sx + X * r, sy + (b * Math.cos(0.45) - Z * Math.sin(0.45)) * r);
-          });
-        ctx.stroke();
+        drawService(ctx, sat.service, sx, sy, r, now);
         if (textSize) {
           ctx.font = `${textSize}px system-ui`;
           ctx.textAlign = "center";

@@ -6,9 +6,9 @@ import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
-import { type Anchor, createSatellites } from "./satellites.web";
+import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
-import { layout, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
+import { layout, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
 import { hasSteps, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -208,7 +208,7 @@ export function createEngine(
   /** The figure's size without anything covering it. */
   let baseScale = 1;
   let figurePx = FIGURE.max;
-  const memory: Memory = { ks: new Map(), offsets: new Map(), cast: "" };
+  const memory: Memory = { ks: new Map(), offsets: new Map(), levels: new Map(), cast: "" };
   /** When each step and each workflow circle was first drawn in this view. */
   const born = new Map<string, number>();
   type Ring = { owner: string; radius: number; steps: { angle: number; r: number; node: Node }[] };
@@ -225,8 +225,9 @@ export function createEngine(
   const opening = new Map<string, { seed: { dx: number; dy: number; r: number; node: Node }; t: number }>();
   /** Everything a pointer can land on, in scene coordinates, from the last frame. */
   let targets: { node: Node; x: number; y: number; reach: number; solid: number }[] = [];
-  /** What is drawn simply for lack of room: the numbers of its pull requests are on hover. */
-  let simple = new Set<string>();
+  /** How the layout sized each shape, and the symbols it drew in place of several. */
+  let sizes = new Map<string, Size>();
+  let sums: Sum[] = [];
   /** Whether the figure is looking at a session by itself. */
   let gazing = false;
   const tags = new Map<string, any>();
@@ -305,6 +306,7 @@ export function createEngine(
     if (center !== shown) {
       memory.ks.clear();
       memory.offsets.clear();
+      memory.levels.clear();
       born.clear();
       seeds.clear();
       opening.clear();
@@ -399,7 +401,7 @@ export function createEngine(
   const see = (pull: Pull, time: number) => seePull(pull, time, settings.keepMerged === "0");
 
   /** A diamond beside whoever's branch it is: the colour is its state, the dot its checks. */
-  /** `bare` is the radius of the body it circles where space is tight: smaller, the number on hover. */
+  /** `bare` is the radius of the body it circles where space is tight: a smaller diamond, the number away from the figure. */
   function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number, outward?: number, bare?: number) {
     // Checks matter until it is merged or closed: while open they are its colour.
     const open = pull.state === "open" || pull.state === "draft";
@@ -448,16 +450,18 @@ export function createEngine(
     ctx.textAlign = "left";
     const label = `#${pull.number ?? "?"}`;
     // On a circle the number stands outside it, clear of the neighbours in the row.
-    if (bare !== undefined) {
-      // No room for it: it shows with the session under the pointer.
-    } else if (outward === undefined) ctx.fillText(label, px + size + 3, py + 4);
+    const width = ctx.measureText(label).width;
+    // No room is kept for it there, so it points away from the figure, unless the view ends.
+    const flip = bare !== undefined && px < middleOf().x && px - size - 3 - width > 0;
+    if (flip) ctx.fillText(label, px - size - 3 - width, py + 4);
+    else if (outward === undefined || bare !== undefined) ctx.fillText(label, px + size + 3, py + 4);
     else {
       const far = 17 / view.scale;
       ctx.textAlign = "center";
       ctx.fillText(label, px + Math.cos(outward) * far * 1.3, py + Math.sin(outward) * far + 4 / view.scale);
     }
     if (pull.url)
-      pullHits.push({ left: px - 12 / view.scale, right: px + size + (bare === undefined ? ctx.measureText(label).width : 0) + 6 / view.scale, y: py, url: pull.url });
+      pullHits.push({ left: px - 12 / view.scale - (flip ? width : 0), right: px + size + (flip ? 0 : width) + 6 / view.scale, y: py, url: pull.url });
     ctx.restore();
   }
 
@@ -506,22 +510,30 @@ export function createEngine(
    * Who circles a shape, so that all share the circle evenly: its subagents and tasks first
    * (`moons` of them), then its pull requests, then its services.
    */
-  function crowd(node: Node | null | undefined, moons: number, time: number) {
+  function crowd(node: Node | null | undefined, moons: number, time: number, level = 0) {
     const pulls = settings.pullRequests ? shownPulls(node?.pulls, time) : [];
-    const services = settings.tools ? (node?.tools ?? []) : [];
+    // Several tools are one symbol from the first level on, which the layout counts itself.
+    const given = level > 0 && (node?.tools?.length ?? 0) > 1;
+    const services = settings.tools && !given ? (node?.tools ?? []) : [];
     // With a run's circle there, they ride on it and take no place among the rest.
-    const onRun = pulls.length > 0 && !!node?.children.some((child) => child.step);
+    // A summarised run has no circle to ride on.
+    const summed = level >= 4 && (node?.children.filter((child) => child.step).length ?? 0) > 1;
+    const onRun = pulls.length > 0 && !summed && !!node?.children.some((child) => child.step);
     return { pulls, services, moons, onRun, total: moons + (onRun ? 0 : pulls.length) + services.length };
   }
-  const extraOf = (node: Node, time: number) => crowd(node, 0, time).total;
+  const extraOf = (node: Node, time: number, level: number) => crowd(node, 0, time, level).total;
 
   /** How far out a shape's pull requests and services reach, so that the next keeps clear. */
-  function outerReach(node: Node, own: number, run: number, bare: boolean, time: number) {
-    const { pulls, services } = crowd(node, 0, time);
+  function outerReach(node: Node, own: number, run: number, level: number, ring: number, time: number) {
+    const { pulls, services } = crowd(node, 0, time, level);
     const reach = own * SIZE_PER_RADIUS;
     // A diamond with its number beside it takes about as much again as the way out to it.
-    // Drawn simply it sits close, with no number.
-    const diamonds = !pulls.length ? 0 : bare ? (run ? run + own * BARE.size : own * (BARE.out + BARE.size)) : (run || Math.max(reach * 0.55, run) + 16 / view.scale) + 18 / view.scale;
+    // With symbols the diamonds share their circle. At the last level no room is kept for the number.
+    const number = level === 5 ? 7 / view.scale : 18 / view.scale;
+    const diamonds = !pulls.length ? 0
+      : ring ? ring + number
+      : level === 5 ? (run || own * BARE.out) + own * BARE.size
+      : (run || Math.max(reach * 0.55, run) + 16 / view.scale) + number;
     const satellites = !services.length ? 0 : Math.max(reach + 14, run + 12) + 10;
     return Math.max(diamonds, satellites);
   }
@@ -715,10 +727,9 @@ export function createEngine(
       const running = node.children.filter((c) => c.kind === "subagent" && c.state === "working").length;
       const tasks = node.children.filter((c) => c.kind === "task").length;
       const counts = [running ? `${running} sub` : "", tasks ? `${tasks} task` : ""].filter(Boolean);
-      const numbered = simple.has(node.key) && settings.pullRequests && node.pulls?.length
-        ? `${text}\n${node.pulls.map((pull) => `#${pull.number}`).join(" ")}`
-        : text;
-      const counted = !open && counts.length ? `${numbered} · ${counts.join(" · ")}` : numbered;
+      const summed = sums.filter((sum) => sum.owner === node.key).map((sum) => `${sum.count} ${sum.kind === "workflow" ? "steps" : sum.kind}`);
+      const listed = summed.length ? `${text}\n${summed.join(" · ")}` : text;
+      const counted = !open && counts.length ? `${listed} · ${counts.join(" · ")}` : listed;
       // The hover card already says it, as the reason.
       const full = !open && node.waitingFor ? `${counted}\nwaiting for ${node.waitingFor.join(", ").slice(0, 40)}` : counted;
       if (tag.textContent !== full) tag.textContent = full;
@@ -814,8 +825,9 @@ export function createEngine(
       textWidth: (text) => ruler.measureText(text).width + text.length,
       now: time,
       memory,
-      extra: (node) => extraOf(node, time),
-      outer: (node, own, run, bare) => outerReach(node, own, run, bare, time),
+      extra: (node, level) => extraOf(node, time, level),
+      tools: (node) => (settings.tools ? (node.tools?.length ?? 0) : 0),
+      outer: (node, own, run, level, ring) => outerReach(node, own, run, level, ring, time),
       elapsed,
     });
   }
@@ -910,6 +922,63 @@ export function createEngine(
     arriving.set(ring.owner, { radius: ring.radius, angle: at, move });
   }
 
+  const sumColor = (node: Node) => {
+    const tint = tintOf(node);
+    if (tint) return `rgb(${tint})`;
+    return node.state === "working" ? "#ffa257" : "#7fdcff";
+  };
+
+  /**
+   * One symbol for several of a kind: a small ring with a dot for each in its own colour, or for
+   * a workflow an arc for each step, round the shape of the most urgent one.
+   */
+  function drawSum(sum: Sum, i: number, time: number) {
+    const ctx = near.getContext("2d");
+    const middle = middleOf();
+    const x = middle.x + sum.x;
+    const y = middle.y + sum.y;
+    const tools = sum.kind === "tools";
+    const step = (Math.PI * 2) / sum.count;
+    ctx.save();
+    if (sum.kind === "workflow")
+      sum.members.forEach((node, n) => {
+        ctx.strokeStyle = sumColor(node);
+        ctx.globalAlpha = node.state === "inactive" ? 0.3 : 1;
+        ctx.lineWidth = Math.max(1.5, sum.r / 4);
+        ctx.beginPath();
+        ctx.arc(x, y, sum.r, -Math.PI / 2 + n * step + step * 0.15, -Math.PI / 2 + (n + 1) * step - step * 0.15);
+        ctx.stroke();
+      });
+    else {
+      ctx.strokeStyle = tools ? "#d9ccff" : "#ffa257";
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, sum.r, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let n = 0; n < sum.count; n++) {
+        const node = sum.members[n];
+        const angle = time / 1100 + n * step;
+        ctx.globalAlpha = node?.state === "inactive" ? 0.35 : 1;
+        ctx.fillStyle = node ? sumColor(node) : "#d9ccff";
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(angle) * sum.r, y + Math.sin(angle) * sum.r, Math.max(1.4, sum.r * 0.19), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (tools) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "#d9ccff";
+      ctx.lineWidth = 1.2;
+      drawService(ctx, "", x, y, sum.r * 0.5, time);
+    }
+    ctx.restore();
+    if (tools) return;
+    const urgent = ["waiting", "error", "working"].map((state) => sum.members.find((m) => m.state === state)).find(Boolean) ?? sum.members[0]!;
+    // Under a key of its own, so the member it is drawn after is not tracked here.
+    drawSmall({ ...urgent, key: `${sum.owner}|${sum.kind}` }, sum.x, sum.y, 1, sum.r * 0.55 * SIZE_PER_RADIUS, i, time);
+  }
+
   /** Everything that circles a body, and the sessions round a lead. */
   function drawArranged(plan: Layout, time: number) {
     const middle = middleOf();
@@ -967,8 +1036,11 @@ export function createEngine(
       if (owner) seeds.set(owner.key, { dx: spot.x - owner.x, dy: spot.y - owner.y, r: spot.r, node: spot.node, at: time });
       targets.push({ node: spot.node, x: spot.x, y: spot.y, reach: spot.r * 1.4, solid: spot.r });
     }
+    plan.sums.forEach((sum, n) => drawSum(sum, n, time));
+    // A run that became a symbol has not ended.
+    const summed = new Set(plan.sums.filter((sum) => sum.kind === "workflow").map((sum) => sum.owner));
     for (const [id, ring] of rings)
-      if (!next.has(id))
+      if (!next.has(id) && !summed.has(ring.owner))
         ended.push({ ...ring, t: time, into: settings.pullRequests && !!plan.spots.get(ring.owner)?.node.pulls?.length });
     rings = next;
     ended = ended.filter((ring) => time - ring.t < (ring.into ? ABSORB_MS : EXIT_MS) && plan.spots.has(ring.owner));
@@ -1033,7 +1105,7 @@ export function createEngine(
       .filter((c) => !c.step)
       .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
       .slice(0, MAX_MOONS);
-    const more = extraOf(node, time);
+    const more = extraOf(node, time, 0);
     const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>
       run.steps.forEach((spot, i) => {
@@ -1208,7 +1280,8 @@ export function createEngine(
       (node && (tintOf(node) || holds(node, here)) ? own : rest).push(cm);
     }
     const plan = arrange(now, elapsed);
-    simple = plan?.bare ?? new Set();
+    sizes = plan?.sizes ?? new Map();
+    sums = plan?.sums ?? [];
     // A workspace of several sessions has no shape of its own.
     const bare = new Set(plan ? scene.bodies.filter((b) => !plan.spots.has(b.key)).map((b) => b.key) : []);
     let crew = orbitFrame.crew.filter((cm: any) => !bare.has(cm.id));
@@ -1278,12 +1351,14 @@ export function createEngine(
     const anchors: Anchor[] = [];
     // The same pace as the moons they share a circle with.
     const pace = plan ? 3500 : 2200;
-    const moonsOf = (node: Node) => (plan ? leavesOf(node).length : Math.min(MAX_MOONS, node.children.filter((c) => !c.step).length));
+    const moonsOf = (node: Node) =>
+      plan ? (sizes.get(node.key)?.moons ?? leavesOf(node).length) : Math.min(MAX_MOONS, node.children.filter((c) => !c.step).length);
+    const levelOf = (node: Node) => sizes.get(node.key)?.level ?? 0;
     if (settings.tools) {
       for (const { node, x, y, reach } of targets) {
         if (!node.tools?.length) continue;
         const outer = Math.max(0, ...circled.filter((r) => r.owner === node.key).map((r) => r.radius));
-        const round = crowd(node, moonsOf(node), now);
+        const round = crowd(node, moonsOf(node), now, levelOf(node));
         anchors.push({ key: node.key, x, y, radius: Math.max(reach + 14, outer + 12), services: round.services, first: round.total - round.services.length, total: round.total, pace });
       }
       // Looking inside a session, it is the figure.
@@ -1305,10 +1380,12 @@ export function createEngine(
       };
       for (const { node, x, y, reach, solid } of targets)
         if (node.kind !== "pull") {
-          const bare = plan?.bare.has(node.key) ? solid : undefined;
-          // `circling` adds its own gap to what it is given.
-          const inner = bare === undefined ? outerOf(node.key, reach * 0.55) : solid * BARE.out - 16 / view.scale;
-          for (const [n, spot] of circling(crowd(node, moonsOf(node), now), middle.x + x, middle.y + y, inner, now, pace, circled.findLast((run) => run.owner === node.key)).entries()) {
+          const bare = levelOf(node) === 5 ? solid : undefined;
+          // With symbols the diamonds share their circle. `circling` adds its own gap to what it is given.
+          const shared = sizes.get(node.key)?.ring;
+          const at = shared || (bare === undefined ? 0 : solid * BARE.out);
+          const inner = at ? at - 16 / view.scale : outerOf(node.key, reach * 0.55);
+          for (const [n, spot] of circling(crowd(node, moonsOf(node), now, levelOf(node)), middle.x + x, middle.y + y, inner, now, pace, circled.findLast((run) => run.owner === node.key)).entries()) {
             // The first one is still where it took in its run, or on its way from there.
             const from = n === 0 ? arriving.get(node.key) : undefined;
             if (!from) show(spot.pull, spot.x, spot.y, "outward" in spot ? spot.outward : undefined, bare);

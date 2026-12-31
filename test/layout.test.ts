@@ -165,18 +165,18 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
   };
   const pulled = new Set(["c0", "c2"]);
   // How far a pull request circling a session reaches, as the engine reckons it.
-  const outer = (of: { key: string }, own: number, run: number, bare: boolean) =>
-    pulled.has(of.key) ? (bare ? own * 1.6 : own * 2.2 * 0.55 + 34) : 0;
+  const outer = (of: { key: string }, own: number, _run: number, level: number) =>
+    pulled.has(of.key) ? (level === 5 ? own * 1.6 : own * 2.2 * 0.55 + 34) : 0;
   for (let n = 1; n <= 6; n++) {
     const kids = Array.from({ length: n }, (_, i) => node(`c${i}`));
     const bodies = [node("lead", [...kids, node("task", [], "task")]), node("other")];
     for (const [view, box] of Object.entries(views))
       for (let now = 0; now < 120_000; now += 499) {
-        const { spots, bare } = layout(bodies, { ...box, textSize: 12, textWidth, now, outer });
+        const { spots, sizes } = layout(bodies, { ...box, textSize: 12, textWidth, now, outer });
         const family = [...spots.values()].filter((spot) => spot.key !== "other");
         const where = `${n} in ${view} at ${now}`;
         for (const spot of spots.values()) {
-          const reach = Math.max(spot.r, outer(spot.node, spot.r, 0, bare.has(spot.key)));
+          const reach = Math.max(spot.r, outer(spot.node, spot.r, 0, sizes.get(spot.key)?.level ?? 0));
           const clear = Math.hypot(spot.x, spot.y) - reach - box.robot;
           assert.ok(clear >= 12, `${where}: ${spot.key} is ${clear.toFixed(1)} off the figure`);
           const past = Math.max(Math.abs(spot.x) + reach - box.width / 2, Math.abs(spot.y) + reach - box.height / 2);
@@ -190,10 +190,53 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
   }
 });
 
-test("pull requests keep their numbers until space gets tight", () => {
+test("pull request numbers get room of their own until space runs out", () => {
   const kids = (n: number) => [node("lead", Array.from({ length: n }, (_, i) => node(`c${i}`)))];
-  const outer = (of: { key: string }, own: number, _run: number, bare: boolean) => (of.key === "c0" ? (bare ? own * 1.6 : own * 1.2 + 34) : 0);
-  const simple = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, textSize: 12, textWidth, now: 0, outer }).bare.has("c0");
-  assert.equal(simple(1), false);
-  assert.equal(simple(6), true);
+  const outer = (of: { key: string }, own: number, _run: number, level: number) => (of.key === "c0" ? (level === 5 ? own * 1.6 : own * 1.2 + 34) : 0);
+  const level = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, textSize: 12, textWidth, now: 0, outer }).sizes.get("c0")!.level;
+  assert.equal(level(1), 0);
+  assert.equal(level(6), 5);
+});
+
+// A session with a bit of everything circling it, and as many sessions under it as asked for.
+const busy = (kids: number) => [
+  node("lead", [
+    ...Array.from({ length: kids }, (_, i) => node(`c${i}`)),
+    node("t1", [], "task"),
+    node("t2", [], "task"),
+    node("a1", [], "subagent"),
+    node("a2", [], "subagent"),
+    step("w1", "run"),
+    step("w2", "run"),
+  ]),
+];
+const small = { width: 530, height: 330, robot: 52, grow: 1.35, trim: 0.85, textSize: 12, textWidth, now: 0, tools: (of: { key: string }) => (of.key === "lead" ? 2 : 0) };
+const kinds = (of: { sums: { kind: string }[] }) => of.sums.map((sum) => sum.kind).sort();
+
+test("what circles a session is summarised only as far as room runs out, tools first and the workflow last", () => {
+  const roomy = layout(busy(0), { ...small, ...boxes.full, grow: 1, trim: 1 });
+  assert.deepEqual(kinds(roomy), []);
+  const order = ["tools", "tasks", "subagents", "workflow"];
+  let before = 0;
+  for (let n = 0; n <= 6; n++) {
+    const seen = kinds(layout(busy(n), small));
+    assert.deepEqual(seen, order.slice(0, seen.length).sort(), `${n} sessions under it: ${seen}`);
+    assert.ok(seen.length >= before, `${n} sessions under it`);
+    before = seen.length;
+  }
+  assert.equal(before, 4);
+});
+
+test("summaries share one circle round their session, and open again once there is room", () => {
+  const memory = { ks: new Map(), offsets: new Map(), levels: new Map(), cast: "" };
+  const tight = layout(busy(6), { ...small, memory, elapsed: 16 });
+  const lead = tight.spots.get("lead")!;
+  const out = tight.sums.map((sum) => Math.hypot(sum.x - lead.x, sum.y - lead.y));
+  assert.equal(out.length, 4);
+  assert.ok(Math.max(...out) - Math.min(...out) < 1e-6, `${out}`);
+  assert.equal(tight.runs.length, 0);
+  assert.ok(!tight.spots.has("t1") && !tight.spots.has("w1"));
+  const wide = layout(busy(0), { ...small, ...boxes.full, grow: 1, trim: 1, memory, elapsed: 16 });
+  assert.deepEqual(kinds(wide), []);
+  assert.ok(wide.spots.has("t1") && wide.spots.has("w1"));
 });
