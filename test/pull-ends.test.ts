@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BURST_MS, dissolves, watchEnds } from "../client/pulls.ts";
+import { BURST_MS, dissolves, watchEnds, placed } from "../client/pulls.ts";
 
 const pull = (state: string, url = "u") => ({ url, state });
 
@@ -38,4 +38,13 @@ test("an outdated open answer after the merge does not start the burst again", (
   assert.equal(see({ ...pull, state: "merged" }, 100, false).burst, 100);
   see(pull, 200, false);
   assert.equal(see({ ...pull, state: "merged" }, 300, false).burst, 100);
+});
+
+test("pull requests keep their places when one is merged, and open ones are shown first", () => {
+  const pull = (number: number, state = "open") => ({ number, state });
+  const numbers = (pulls: { number?: number }[]) => pulls.map((p) => p.number);
+  assert.deepEqual(numbers(placed([pull(1), pull(3), pull(2)])), [3, 2, 1]);
+  assert.deepEqual(numbers(placed([pull(1), pull(3, "merged"), pull(2)])), [3, 2, 1]);
+  // Only four fit: a merged one gives way to the open ones.
+  assert.deepEqual(numbers(placed([pull(1), pull(5, "merged"), pull(2), pull(3), pull(4, "draft")])), [4, 3, 2, 1]);
 });

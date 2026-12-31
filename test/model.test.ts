@@ -194,3 +194,32 @@ test("a run without steps is marked, so the drawing can open it into its circle"
   const [node] = buildTree([host("a", [session("s", { subagents: [run] })], {})], "a");
   assert.equal(node!.children[0]!.workflow, true);
 });
+
+/** The daemon lists the latest active first, so any change there hands the lists over reordered. */
+const relisted = (data: HostData[]): HostData[] =>
+  [...data].reverse().map((h) => ({ ...h, sessions: [...h.sessions].reverse(), workspaces: [...h.workspaces].reverse() }));
+const order = (data: HostData[]) => {
+  const keys = (nodes: ReturnType<typeof buildTree>): string[] => nodes.flatMap((n) => [n.key, ...keys(n.children)]);
+  return keys(buildTree(data, "a"));
+};
+const busy = () => [
+  host(
+    "a",
+    [session("d"), session("2", { parentId: "d" }), session("1", { parentId: "d" }), session("y", { workspaceId: "w" }), session("x", { workspaceId: "w" }), session("s")],
+    { d: "D", "1": "One", "2": "Two", w: "W", s: "S" },
+  ),
+  host("b", [session("r")], { r: "R" }),
+];
+
+test("sessions keep their order however the hosts list them", () => {
+  assert.deepEqual(order(relisted(busy())), order(busy()));
+});
+
+test("a session that appears or disappears does not swap the order of the others", () => {
+  const before = order(busy());
+  for (const gone of ["2", "x", "s"]) {
+    // With its own workspace; a shared one stays.
+    const data = relisted(busy()).map((h) => ({ ...h, sessions: h.sessions.filter((s) => s.id !== gone), workspaces: h.workspaces.filter((w) => w.id !== gone) }));
+    assert.deepEqual(order(data).filter((k) => k !== "a:w"), before.filter((k) => k !== `a:${gone}` && k !== "a:w"), gone);
+  }
+});

@@ -59,6 +59,22 @@ export function attachPulls(
   return [...tree, ...own];
 }
 
+/** How many diamonds a shape shows. */
+const SHOWN = 4;
+
+/**
+ * The pull requests a shape shows, in the order they circle it. Open ones are picked first;
+ * their places go by number, so none moves over when one is merged.
+ */
+export function placed<T extends { state: string; number?: number }>(pulls: readonly T[]): T[] {
+  const open = (p: T) => Number(p.state === "open" || p.state === "draft");
+  const newest = (a: T, b: T) => (b.number ?? 0) - (a.number ?? 0);
+  return [...pulls]
+    .sort((a, b) => open(b) - open(a) || newest(a, b))
+    .slice(0, SHOWN)
+    .sort(newest);
+}
+
 /**
  * Whether one that stops being drawn dissolves on its way out. With `instant`, a merged one
  * does not: its burst was its way out.

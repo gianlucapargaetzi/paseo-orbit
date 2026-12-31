@@ -1,7 +1,7 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
 import { createSky } from "./sky.web";
-import { BURST_MS, dissolves, watchEnds } from "./pulls";
+import { BURST_MS, dissolves, placed, watchEnds } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
@@ -496,15 +496,8 @@ export function createEngine(
     }
   }
 
-  /** A session's pull requests stand under each other; open ones first, and no more than four. */
   /** The pull requests a shape shows. */
-  function shownPulls(pulls: readonly Pull[] | undefined, time: number) {
-    const open = (p: Pull) => Number(p.state === "open" || p.state === "draft");
-    return (pulls ?? [])
-      .filter((pull) => see(pull, time).visible)
-      .sort((a, b) => open(b) - open(a) || (b.number ?? 0) - (a.number ?? 0))
-      .slice(0, 4);
-  }
+  const shownPulls = (pulls: readonly Pull[] | undefined, time: number) => placed((pulls ?? []).filter((pull) => see(pull, time).visible));
 
   /**
    * Who circles a shape, so that all share the circle evenly: its subagents and tasks first

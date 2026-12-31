@@ -146,7 +146,18 @@ function workspaceState(status: string): State {
   return status === "done" ? "inactive" : "idle";
 }
 
-export function buildTree(hosts: readonly HostData[], screenHost: string): Node[] {
+/**
+ * The daemon lists the latest active first, and a place in the orbit follows the place in the
+ * tree: so all are taken by id, which never changes, and nobody swaps seats with another.
+ */
+const byId = <T>(list: readonly T[], id: (item: T) => string): T[] => [...list].sort((a, b) => id(a).localeCompare(id(b)));
+
+export function buildTree(given: readonly HostData[], screenHost: string): Node[] {
+  const hosts = byId(given, (h) => h.serverId).map((h) => ({
+    ...h,
+    sessions: byId(h.sessions, (s) => s.id),
+    workspaces: byId(h.workspaces, (w) => w.id),
+  }));
   const sessions = new Map<string, { session: Session; host: HostData; node: Node }>();
   const workspaceNames = new Map<string, string>();
   const tabs = new Map<string, number>();
