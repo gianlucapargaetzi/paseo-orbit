@@ -1380,7 +1380,12 @@ export function createEngine(
   /** The figure turns to whoever waits for you, unless the pointer has its attention. */
   function gaze(time: number) {
     if (pointer) return;
-    const waiting = targets.filter((t) => t.node.state === "waiting" && t.node.kind !== "subagent");
+    // A build waits on its ring, where its first agent is: the ring's middle may be the figure itself.
+    const angle = stepAngle(0, time);
+    const waiting = [
+      ...targets.filter((t) => t.node.kind !== "subagent"),
+      ...rims.map(({ node, x, y, radius }) => ({ node, x: x + Math.cos(angle) * radius, y: y + Math.sin(angle) * radius })),
+    ].filter((t) => t.node.state === "waiting");
     const at = waiting[Math.floor(time / GAZE_MS) % (waiting.length || 1)];
     if (at) sim.pointer.move(at.x / figurePx, at.y / figurePx);
     else if (gazing) sim.pointer.leave();
@@ -1534,7 +1539,6 @@ export function createEngine(
       });
     }
     drawCores(overlay, now);
-    gaze(now);
     // What left is still drawn while it dissolves.
     for (const ghost of fx.ghosts(now)) drawCrewmate(overlay, ghost, middle.x, middle.y, COLORS, now);
     fx.draw(overlay, middle, now);
@@ -1549,6 +1553,7 @@ export function createEngine(
     };
     drawHub(now, pace);
     for (const build of hubBuilds) drawBuild(build, now);
+    gaze(now);
     if (settings.tools) {
       for (const { node, x, y, reach } of targets) {
         if (!node.tools?.length) continue;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -73,7 +74,28 @@ const out = await build({
   format: "esm",
   write: false,
   logLevel: "silent",
+  // The figure's drawing library, with where the figure is told to look noted.
+  plugins: [{
+    name: "gaze",
+    setup(builder) {
+      builder.onResolve({ filter: /^\.\/vendor\/scene$/ }, ({ resolveDir }) => ({ path: `${resolveDir}/vendor/scene.js`, namespace: "gaze" }));
+      builder.onLoad({ filter: /.*/, namespace: "gaze" }, ({ path }) => ({
+        resolveDir: dirname(path),
+        contents: `import { createSim as create } from ${JSON.stringify(path)};
+          export * from ${JSON.stringify(path)};
+          export const createSim = (...given) => {
+            const sim = create(...given);
+            const move = sim.pointer.move.bind(sim.pointer);
+            sim.pointer.move = (x, y) => (globalThis.gazed(x, y), move(x, y));
+            return sim;
+          };`,
+      }));
+    },
+  }],
 });
+/** Where the figure was told to look in the last frame, from its own middle. */
+let looks: { x: number; y: number }[] = [];
+Object.assign(globalThis, { gazed: (x: number, y: number) => looks.push({ x, y }) });
 const { createEngine } = await import(`data:text/javascript,${encodeURIComponent(out.outputFiles[0]!.text)}`);
 
 type View = "overview" | "inside" | "machines";
@@ -125,6 +147,7 @@ function open() {
       lines = [];
       wires = [];
       texts = [];
+      looks = [];
       frame((now += ms));
       return now;
     },
@@ -419,4 +442,24 @@ for (const view of ["overview", "inside", "machines"] as const)
     // Finished: nothing under it runs.
     assert.deepEqual(colors({ status: "idle", unread: true, subagents: [] }), [GREEN, "#ffa257"]);
     assert.deepEqual(colors({}), ["#ffa257", "#ffa257"]);
+  });
+
+for (const view of ["overview", "inside", "machines"] as const)
+  test(`${view}: the figure turns to the ring of a build that waits for you`, () => {
+    const orbit = open();
+    orbit.show(project(view, true));
+    orbit.wait(16);
+    assert.equal(looks.length, 0);
+    orbit.show(project(view, true, false, { waiting: true }));
+    const now = orbit.wait(16);
+    const ring = circles.find((c) => c.r > 14 && c.sweep > 0.999 && c.color === RED)!;
+    assert.equal(looks.length, 1);
+    // Towards where the ring's first agent is, as seen from the middle of the view.
+    const x = ring.x + Math.cos(stepAngle(0, now)) * ring.r - size.clientWidth / 2 / scale;
+    const y = ring.y + Math.sin(stepAngle(0, now)) * ring.r - size.clientHeight / 2 / scale;
+    const turn = Math.atan2(looks[0]!.y, looks[0]!.x) - Math.atan2(y, x);
+    assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 0.01, `off by ${turn}`);
+    orbit.show(project(view, true));
+    orbit.wait(16);
+    assert.equal(looks.length, 0);
   });
