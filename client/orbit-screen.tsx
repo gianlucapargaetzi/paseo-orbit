@@ -177,7 +177,8 @@ function Orbit({
             key={node.key}
             title={node.name}
             active={node === center}
-            onPress={() => setFocus(node.key)}
+            // A director is never looked inside, so its entry opens it.
+            onPress={() => (node.role === "director" ? open(node) : setFocus(node.key))}
           />
         ))}
         {center ? <Chip title="Open ↗" onPress={() => open(center)} /> : null}

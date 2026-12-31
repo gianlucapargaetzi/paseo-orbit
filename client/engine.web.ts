@@ -1106,6 +1106,9 @@ export function createEngine(
     ctx.restore();
   }
 
+  /** The sessions `drawMoons` placed in this frame, for the pointer to land on. */
+  let moonTargets: typeof targets = [];
+
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
     const runs = ring(node, cm.x, cm.y, cm.size * 1.25, cm.size * 0.4, time);
@@ -1138,6 +1141,8 @@ export function createEngine(
       if (kind === "wait") drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
       else if (kind === "tie") drawTie(far.getContext("2d"), cm.x, cm.y, x, y);
       drawSmall(moon, x, y, depth, size, i, time);
+      const solid = size / SIZE_PER_RADIUS;
+      if (moon.kind === "session") moonTargets.push({ node: moon, x, y, reach: solid * 1.4, solid });
       // What circles it is shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
@@ -1320,6 +1325,7 @@ export function createEngine(
       drawBody((cm.depth >= 0.5 ? near : far).getContext("2d"), cm, byKey.get(cm.id)!, now);
     const overlay = over.getContext("2d");
     targets = [];
+    moonTargets = [];
     pullHits = [];
     for (const cm of crew) {
       const node = byKey.get(cm.id);
@@ -1412,6 +1418,8 @@ export function createEngine(
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
+    // Only now, so that they gain a pointer and a name, but no diamonds or light of their own.
+    targets.push(...moonTargets);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) hovered = hit(pointer)?.key ?? null;
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
