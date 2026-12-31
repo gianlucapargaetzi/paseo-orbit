@@ -8,7 +8,7 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
-import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
+import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, type BuildRing, DOT } from "./layout";
 import { hasSteps, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -48,6 +48,8 @@ const ABSORB_MS = 3000;
 /** Inside a session: room between the figure and its first run's circle, and between circles. */
 const RING_AIR = 40;
 const RING_GAP = 22;
+/** Inside a lead: room between its build rings, in full and as dots, and a step's radius there. */
+const BUILD_GAP = { full: 18, dots: 12 };
 /** How long a new step grows and a new circle draws itself. */
 const GROW_MS = 350;
 const CIRCLE_MS = 500;
@@ -232,6 +234,8 @@ export function createEngine(
   let sums: Sum[] = [];
   /** What of the session looked inside is drawn as symbols round the figure. */
   let hub: ReturnType<typeof summarise>["sums"] = [];
+  /** The build rings round the figure, inside a lead. */
+  let hubBuilds: BuildRing[] = [];
   /** Whether the figure is looking at a session by itself. */
   let gazing = false;
   const tags = new Map<string, any>();
@@ -308,7 +312,12 @@ export function createEngine(
     // What a symbol stands for is no body of the orbit. Steps beyond those counted go too.
     const summed = new Set(hub.flatMap((sum) => sum.members.map((m) => m.key)));
     if (inside && settings.summariseWorkflow) for (const child of inside.children) if (child.step) summed.add(child.key);
-    const next = { ...given, bodies: given.bodies.filter((b) => b.kind !== "pull" && !summed.has(b.key)) };
+    // Builds of the session looked inside are rings; what they started themselves are bodies.
+    const ringed = new Set(inside?.children.filter((c) => c.issue !== undefined).map((c) => c.key));
+    const bodies = given.bodies
+      .flatMap((b) => (ringed.has(b.key) ? b.children.filter((c) => c.kind === "session") : [b]))
+      .filter((b) => b.kind !== "pull" && !summed.has(b.key));
+    const next = { ...given, bodies };
     const t = performance.now();
     const center = next.center?.key ?? null;
     // A change of view places everyone at once; within a view, arrivals fly in.
@@ -611,6 +620,46 @@ export function createEngine(
     return runs;
   }
 
+  /** A build's ring round its lead, with its workflow agents on it. */
+  function drawBuild(ring: BuildRing, time: number) {
+    drawCircle(ring.x, ring.y, ring.radius, 1);
+    const ctx = near.getContext("2d");
+    const middle = middleOf();
+    ring.dots.forEach((dot, i) => {
+      if (ring.full) drawSmall(dot.node, dot.x, dot.y, dot.depth, dot.r * SIZE_PER_RADIUS, i, time);
+      else {
+        ctx.save();
+        ctx.fillStyle = sumColor(dot.node);
+        ctx.globalAlpha = dot.node.state === "inactive" ? 0.45 : 1;
+        ctx.beginPath();
+        ctx.arc(middle.x + dot.x, middle.y + dot.y, Math.max(1.4, dot.r), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      targets.push({ node: dot.node, x: dot.x, y: dot.y, reach: dot.r * 1.4, solid: dot.r });
+    });
+  }
+
+  /** Inside a lead: its builds on rings round the figure, outside all else of it. */
+  function ringsRound(center: Node | null, time: number): BuildRing[] {
+    const builds = center ? buildsOf(center) : [];
+    if (!center || !builds.length) return [];
+    const diamonds = !settings.summariseWorkflow;
+    const runs = diamonds ? runsOf(center).length : 0;
+    const own = crowd(center, hub.length, time);
+    let from = runs
+      ? figurePx * FIGURE_REACH + RING_AIR + (hub.length ? HUB.out : 0) + (runs - 1) * RING_GAP
+      : figurePx * FIGURE_REACH + (hub.length ? HUB.out + hubRadius() : 0);
+    // Room for its own pull requests and services.
+    if (own.pulls.length || own.services.length) from += 34 / view.scale;
+    const agent = hubRadius() * (diamonds ? 0.7 : 0.7 * DOT);
+    from += agent + 8;
+    // Sessions beside the rings need room further out.
+    const edge = Math.min(view.width, view.height) / view.scale / 2 - (scene.bodies.some((b) => !b.step) ? 60 : 12);
+    const gap = builds.length > 1 ? Math.max(3, Math.min(diamonds ? BUILD_GAP.full : BUILD_GAP.dots, (edge - from - agent) / (builds.length - 1))) : 0;
+    return builds.map((build, i) => buildRing(build, center.key, 0, 0, from + i * gap, agent, diamonds, time));
+  }
+
   /**
    * Inside a session with workflow steps: each run on its circle round the figure, which stands
    * for the session, and everyone else in a fixed seat further out. Steps without a place on a
@@ -621,8 +670,9 @@ export function createEngine(
     const runs = ring(center, 0, 0, figurePx * FIGURE_REACH + RING_AIR + (hub.length ? HUB.out : 0), RING_GAP, time);
     const spots = new Map(runs.flatMap((run) => run.steps).map((spot) => [spot.key, spot]));
     const others = scene.bodies.filter((n) => !n.step).map((n) => n.key);
-    const rx = Math.max(90, Math.min(view.width / view.scale / 2 - 70, 270));
-    const ry = Math.max(70, Math.min(full.height / view.scale / 2 - 60, 190));
+    const past = hubBuilds.length ? hubReach() + 30 : 0;
+    const rx = Math.max(90, past, Math.min(view.width / view.scale / 2 - 70, 270));
+    const ry = Math.max(70, past, Math.min(full.height / view.scale / 2 - 60, 190));
     return crew.filter((cm) => {
       const spot = spots.get(cm.id);
       const i = others.indexOf(cm.id);
@@ -822,8 +872,12 @@ export function createEngine(
     const unit = Math.min(1.25, Math.min(view.width, view.height) / view.scale / 500) * (small ? SMALL_GROW : 1);
     return Math.min(HUB.max, HUB.r * unit);
   };
-  /** How far out the figure and the symbols round it reach. */
-  const hubReach = () => figurePx * FIGURE_REACH + (hub.length ? HUB.out + hubRadius() : 0);
+  /** How far out the figure, the symbols and the build rings round it reach. */
+  const hubReach = () => {
+    const outer = hubBuilds.at(-1);
+    const own = figurePx * FIGURE_REACH + (hub.length ? HUB.out + hubRadius() : 0);
+    return outer ? Math.max(own, outer.radius + (outer.dots[0]?.r ?? 0)) : own;
+  };
 
   /** The symbols of the session looked inside, sharing a circle with its pull requests and services. */
   function drawHub(time: number, pace: number) {
@@ -1066,6 +1120,7 @@ export function createEngine(
       targets.push({ node: spot.node, x: spot.x, y: spot.y, reach: spot.r * 1.4, solid: spot.r });
     }
     plan.sums.forEach((sum, n) => drawSum(sum, n, time));
+    for (const build of plan.builds) drawBuild(build, time);
     // A run that became a symbol has not ended.
     const summed = new Set(plan.sums.filter((sum) => sum.kind === "workflow").map((sum) => sum.owner));
     for (const [id, ring] of rings)
@@ -1133,6 +1188,7 @@ export function createEngine(
     const { leaves: others, sums: symbols } = summaryOf(node, shownMoons(node, MAX_MOONS));
     const moons = others.length + symbols.length;
     const places = moons + extraOf(node, time);
+    const builds = buildsOf(node);
     const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>
       run.steps.forEach((spot, i) => {
@@ -1173,6 +1229,13 @@ export function createEngine(
       sums.push(sum);
       drawSum(sum, n, time);
     });
+    // Outside all else that circles it.
+    const diamonds = !settings.summariseWorkflow;
+    const from = Math.max(outer ?? 0, cm.size * 1.25) + (places ? size : 0);
+    const agent = cm.size * 0.17 * (diamonds ? 1 : DOT);
+    builds.forEach((build, i) =>
+      drawBuild(buildRing(build, node.key, cm.x, cm.y, from + i * cm.size * (diamonds ? 0.4 : 0.25), agent, diamonds, time), time),
+    );
   }
 
   /** A faint cloud behind each family, in its project's colour. */
@@ -1190,7 +1253,11 @@ export function createEngine(
       if (!spots.length) continue;
       const x = spots.reduce((sum, s) => sum + s.x, 0) / spots.length;
       const y = spots.reduce((sum, s) => sum + s.y, 0) / spots.length;
-      const radius = Math.max(...spots.map((s) => Math.hypot(s.x - x, s.y - y) + s.r * 3.2));
+      const keys = new Set(family.map((node) => node.key));
+      const radius = Math.max(
+        ...spots.map((s) => Math.hypot(s.x - x, s.y - y) + s.r * 3.2),
+        ...plan.builds.filter((ring) => keys.has(ring.owner)).map((ring) => Math.hypot(ring.x - x, ring.y - y) + ring.radius),
+      );
       const hash = [...body.project].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
       const color = NEBULAE[hash % NEBULAE.length];
       const cloud = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, radius);
@@ -1318,6 +1385,8 @@ export function createEngine(
       cm.alpha *= fx.shown(cm.id, now);
       (node && (tintOf(node) || holds(node, here)) ? own : rest).push(cm);
     }
+    // Before the layout, which keeps off them.
+    hubBuilds = ringsRound(scene.center, now);
     const plan = arrange(now, elapsed);
     sizes = plan?.sizes ?? new Map();
     sums = plan?.sums ?? [];
@@ -1396,6 +1465,7 @@ export function createEngine(
       return leaves.length + sums.length;
     };
     drawHub(now, pace);
+    for (const build of hubBuilds) drawBuild(build, now);
     if (settings.tools) {
       for (const { node, x, y, reach } of targets) {
         if (!node.tools?.length) continue;

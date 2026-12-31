@@ -276,3 +276,82 @@ test("in full too, a family too large for its place shrinks by itself", () => {
   const size = (bodies: any[]) => layout(bodies, { ...views.medium, outer: () => 60, summed: full }).spots.get("one")!.r;
   assert.equal(size([node("one"), family]), size([node("one"), node("two")]));
 });
+
+const agent = (key: string) => step(key, "run");
+const build = (key: string, issue: number, agents = 0, over: object = {}) => ({
+  ...node(key, Array.from({ length: agents }, (_, i) => agent(`${key}/w${i}`))),
+  issue,
+  ...over,
+});
+const led = (issues: number[], extra: any[] = []) => node("lead", [...issues.map((n) => build(`b${n}`, n, n % 4)), ...extra]);
+const rings = { sidebar: small, large: views.large, medium: views.medium };
+
+test("a lead has one ring per issue, in the order of the issue numbers, and no build is a shape", () => {
+  for (const issues of [[], [4], [31, 4, 12], [8, 7, 6, 5, 4, 3, 2, 1]])
+    for (const summed of [combinations[0]!, combinations[7]!]) {
+      const { spots, builds } = layout([led(issues)], { ...views.large, summed });
+      const sorted = [...issues].sort((a, b) => a - b);
+      assert.deepEqual(builds.map((ring) => ring.issue), sorted);
+      assert.deepEqual(builds.map((ring) => ring.dots.length), sorted.map((n) => n % 4));
+      assert.deepEqual([...spots.keys()], ["lead"]);
+      const radii = builds.map((ring) => ring.radius);
+      assert.ok(radii.every((r, i) => r > (radii[i - 1] ?? spots.get("lead")!.r)), `${radii}`);
+      const lead = spots.get("lead")!;
+      for (const ring of builds) {
+        assert.deepEqual([ring.x, ring.y], [lead.x, lead.y]);
+        for (const dot of ring.dots) assert.ok(Math.abs(Math.hypot(dot.x - ring.x, dot.y - ring.y) - ring.radius) < 1e-6);
+      }
+    }
+});
+
+test("the workflow toggle picks small dots or full diamonds on the ring, apart from the next ring", () => {
+  const of = (workflow: boolean) => layout([led([1, 2, 3])], { ...views.large, summed: { subagents: true, tools: true, workflow } });
+  const [dots, full] = [of(true), of(false)];
+  assert.ok(dots.builds.every((ring) => !ring.full) && full.builds.every((ring) => ring.full));
+  assert.ok(dots.builds[0]!.dots[0]!.r < full.builds[0]!.dots[0]!.r);
+  // Agents on a ring are not put into a symbol of their own.
+  assert.ok(!kinds(dots).includes("workflow"));
+  for (const { builds } of [dots, full])
+    for (let i = 1; i < builds.length; i++)
+      assert.ok(builds[i]!.radius - builds[i - 1]!.radius >= 2 * builds[i]!.dots[0]?.r!);
+});
+
+test("no ring reaches the figure or another shape", () => {
+  const bodies = () => [led([1, 2, 3, 4, 5, 6, 7, 8]), node("other", [node("other/a", [], "subagent")]), node("chat")];
+  for (const [view, box] of Object.entries(rings))
+    for (const summed of [combinations[0]!, combinations[7]!])
+      for (let now = 0; now < 120_000; now += 997) {
+        const { spots, builds } = layout(bodies(), { ...box, now, summed });
+        const outer = builds.at(-1)!;
+        const reach = outer.radius + Math.max(0, ...outer.dots.map((dot) => dot.r));
+        const where = `${view} at ${now}`;
+        assert.ok(Math.hypot(outer.x, outer.y) - reach >= box.robot, `${where}: figure`);
+        for (const spot of spots.values())
+          if (spot.key !== "lead")
+            assert.ok(Math.hypot(spot.x - outer.x, spot.y - outer.y) >= reach + spot.r * 0.95, `${where}: ${spot.key}`);
+      }
+});
+
+test("chats of a lead stay shapes beside its rings, also under a director", () => {
+  const director = node("director", [led([2], [node("chat")])]);
+  const { spots, builds } = layout([director], { ...views.large });
+  assert.deepEqual([...spots.keys()].sort(), ["chat", "director", "lead"]);
+  assert.deepEqual(builds.map((ring) => [ring.owner, ring.issue]), [["lead", 2]]);
+});
+
+test("a retry shares its issue's ring, which stands for the newest session", () => {
+  const old = build("z-old", 3, 1, { info: { createdAt: "2026-01-01T00:00:00Z" } });
+  const fresh = build("a-new", 3, 2, { info: { createdAt: "2026-02-01T00:00:00Z" } });
+  for (const children of [[old, fresh], [fresh, old]]) {
+    const { builds, spots } = layout([node("lead", children)], { ...views.large });
+    assert.deepEqual(builds.map((ring) => [ring.node.key, ring.dots.length]), [["a-new", 3]]);
+    assert.deepEqual([...spots.keys()], ["lead"]);
+  }
+});
+
+test("a session a build started itself stays a shape", () => {
+  const started = build("b", 1, 0, { children: [node("helper")] });
+  const { spots, builds } = layout([node("lead", [started])], { ...views.large });
+  assert.deepEqual([...spots.keys()], ["lead", "helper"]);
+  assert.equal(builds.length, 1);
+});

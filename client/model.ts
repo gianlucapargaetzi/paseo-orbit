@@ -100,6 +100,8 @@ export type Node = {
   kind: "workspace" | "session" | "subagent" | "task" | "pull";
   state: State;
   role: string | null;
+  /** Set on a build its project lead started: it is that lead's ring of this issue, not a shape. */
+  issue?: number;
   /** The Paseo project it belongs to. */
   project?: string;
   /** A subagent that is a step of a workflow. */
@@ -263,8 +265,12 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
     }
     const parent = sessions.get(parentKey(entry) ?? "");
     // A parent that is gone, or a loop of parents, leaves the session at the top.
-    if (parent && !(up && seen.has(up))) parent.node.children.unshift(entry.node);
-    else roots.push(entry);
+    if (parent && !(up && seen.has(up))) {
+      parent.node.children.unshift(entry.node);
+      // Builds are started by their lead under this title.
+      const issue = parent.session.role === "project-lead" && /^Build #(\d+)\b/.exec(entry.session.title ?? "");
+      if (issue) entry.node.issue = Number(issue[1]);
+    } else roots.push(entry);
   }
 
   // Whoever started a session that is still at work is waiting for it, not idle. Bottom up,

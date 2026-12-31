@@ -252,3 +252,25 @@ test("a session that appears or disappears does not swap the other moons", () =>
   const all = inD(["1", "2", "3"]);
   assert.deepEqual(inD(["1", "3"]), all.filter((key) => key !== "a:2"));
 });
+
+test("a build the project lead started is a ring of its issue, other sessions it started are not", () => {
+  const lead = session("l", { role: "project-lead" });
+  const by = (id: string, title: string) => session(id, { title, parentId: "l", parentHost: "a" });
+  const sessions = [by("b1", "Build #25"), by("b2", "Build #7: rings"), by("chat", "About #25"), by("review", "Review PR #3"), by("no", "Build #"), by("more", "Rebuild #4")];
+  const tree = buildTree([host("a", [lead], { l: "Lead" }), host("box", sessions, {})], "a");
+  assert.deepEqual(
+    tree[0]!.children.map((c) => [c.open.agentId, c.issue]).sort(),
+    [["b1", 25], ["b2", 7], ["chat", undefined], ["more", undefined], ["no", undefined], ["review", undefined]],
+  );
+});
+
+test("only a project lead gets rings", () => {
+  const sessions = [
+    session("d", { role: "director" }),
+    session("x", { title: "Build #1", parentId: "d" }),
+    session("y", { title: "Build #2" }),
+  ];
+  const [director, alone] = buildTree([host("a", sessions, { d: "D", x: "X", y: "Y" })], "a");
+  assert.equal(director!.children[0]!.issue, undefined);
+  assert.equal(alone!.issue, undefined);
+});

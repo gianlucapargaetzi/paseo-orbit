@@ -189,3 +189,60 @@ for (const view of ["overview", "inside", "machines"] as const)
       assert.deepEqual(drawn(orbit), { ...summed, run: !summed.workflow }, JSON.stringify(summed));
     }
   });
+
+/** A project lead with two issue builds and a chat; `waits` adds a run of the lead's own. */
+function project(view: View, workflow: boolean, waits = false) {
+  const session = (id: string, title: string, parentId: string | null, steps: number, role: string | null = null) => ({
+    id,
+    workspaceId: id,
+    title,
+    status: "running",
+    waiting: false,
+    parentId,
+    parentHost: null,
+    role,
+    subagents: workflowSteps({ "orbit.steps": Array.from({ length: steps }, (_, i) => ({ id: `${i}`, label: `${id} ${i}`, run: "r", state: "running", going: true })) }, "running"),
+  });
+  const sessions = [
+    session("lead", "Lead", null, waits ? 2 : 0, "project-lead"),
+    session("b2", "Build #2", "lead", 2),
+    session("b9", "Build #9", "lead", 3),
+    session("chat", "Chat", "lead", 0),
+  ];
+  const workspaces = sessions.map((s) => ({ id: s.id, name: s.title, status: "running" }));
+  const tree = buildTree([{ serverId: "a", label: "a", sessions, workspaces }], "a");
+  const other = buildTree([host2()], "b");
+  const center = view === "inside" ? tree[0]! : null;
+  return {
+    bodies: center ? center.children : view === "machines" ? [...tree, ...other] : tree,
+    center,
+    busy: true,
+    settings: { ...DEFAULT_SETTINGS, summariseWorkflow: workflow, perMachine: view === "machines" },
+  };
+}
+const host2 = () => ({
+  serverId: "b",
+  label: "b",
+  sessions: [{ id: "x", workspaceId: "x", title: "x", status: "idle", waiting: false, parentId: null, parentHost: null, role: null, subagents: [] }],
+  workspaces: [{ id: "x", name: "x", status: "done" }],
+});
+
+for (const view of ["overview", "inside", "machines"] as const)
+  for (const summed of [true, false])
+    for (const waits of [false, true])
+      test(`${view}: a lead has a ring per build with its agents, ${summed ? "as dots" : "in full"}${waits ? ", beside its own run" : ""}`, () => {
+        const orbit = open();
+        orbit.show(project(view, summed, waits));
+        const now = orbit.wait(16);
+        // The lead's own run is one circle more, unless it is summarised.
+        const all = whole().filter((c) => c.r > 14);
+        assert.equal(all.length, waits && !summed ? 3 : 2);
+        if (view === "machines") return;
+        const [inner, outer] = all.sort((a, b) => a.r - b.r).slice(-2);
+        assert.ok(Math.abs(inner!.x - outer!.x) < 1e-6 && Math.abs(inner!.y - outer!.y) < 1e-6);
+        for (const [ring, key, n] of [[inner!, "b2", 2], [outer!, "b9", 3]] as const)
+          for (let i = 0; i < n; i++) {
+            const angle = stepAngle(i, now);
+            assert.equal(orbit.click(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r), `${key} ${i}`);
+          }
+      });
