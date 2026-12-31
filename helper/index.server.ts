@@ -21,8 +21,10 @@ export default function contribute(server: PluginServerContext) {
     const handle = paseo.agents.ref(agent.id);
     const project = path.join(config, "projects", agent.cwd.replace(/[^A-Za-z0-9]/g, "-"));
     let folder = sessionId ? path.join(project, sessionId) : "";
-    // What the session already holds, so steps that are no longer true are taken off.
+    // What the session already holds: only a change is written, and its pull requests stay.
     let written = JSON.stringify([agent.metadata?.["orbit.steps"] ?? [], agent.metadata?.["orbit.pulls"] ?? []]);
+    const held = agent.metadata?.["orbit.pulls"];
+    const opened = new Set(Array.isArray(held) ? held : []);
     let failure = "";
     let queue = Promise.resolve();
     const write = async (closing: boolean) => {
@@ -38,7 +40,10 @@ export default function contribute(server: PluginServerContext) {
           for (const step of steps) if (step.going) cutOff.set(step.run, Date.now());
           steps = await readSteps(folder, cutOff);
         }
-        const pulls = await readPulls(folder);
+        // Without its files nothing says a run ended or what it opened, so the session keeps what it has.
+        if (!steps.length) return;
+        for (const url of await readPulls(folder)) opened.add(url);
+        const pulls = [...opened];
         const next = JSON.stringify([steps, pulls]);
         if (next === written) return;
         await handle.setMetadata({ "orbit.steps": steps, "orbit.pulls": pulls });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -115,12 +115,31 @@ test("a closed session runs nothing, though its run left no end", async () => {
   assert.deepEqual(review(c), ["failed", false]);
 });
 
-test("steps of a session that has no such run are taken off, also on its own turn", async () => {
-  const d = agent("d");
+test("a session whose folder holds no workflow runs keeps what it has, and nothing is written", async () => {
+  const held = { ...stale(), "orbit.pulls": ["https://github.com/o/r/pull/1"] };
+  const d = agent("d", { metadata: structuredClone(held) });
   const plugin = load([d]);
+  await plugin.fire("agent.turn.before", other);
+  await new Promise((done) => setTimeout(done, 200));
+  // Its own turn and close read the folder once more.
   await plugin.fire("agent.turn.before", d);
+  await plugin.fire("agent.close.after", d);
+  assert.deepEqual(plugin.writes, []);
+  assert.deepEqual(d.metadata, held);
+});
+
+test("pull requests a session holds stay beside those its runs report, each once", async () => {
+  const pull = (n: number) => `https://github.com/o/r/pull/${n}`;
+  await run("session-f", { ended: true });
+  const journal = path.join(config, "projects", "-work", "session-f", "subagents", "workflows", "wf_1", "journal.jsonl");
+  const opened = (n: number) => JSON.stringify({ type: "result", agentId: "1", result: { url: pull(n) } });
+  await appendFile(journal, `\n${opened(2)}\n${opened(3)}`);
+  const f = agent("f", { metadata: { ...stale(), "orbit.pulls": [pull(1), pull(2)] } });
+  const plugin = load([f]);
+  await plugin.fire("agent.turn.before", other);
   await until(() => plugin.writes.length > 0);
-  assert.deepEqual(d.metadata["orbit.steps"], []);
+  assert.deepEqual(f.metadata["orbit.pulls"], [pull(1), pull(2), pull(3)]);
+  assert.deepEqual(review(f), ["done", false]);
 });
 
 test("sessions are looked through once, and those with nothing stale are not written", async () => {
