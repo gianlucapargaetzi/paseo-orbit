@@ -39,6 +39,8 @@ const FIGURE_REACH = 0.26;
 const BARE = { out: 1.2, size: 0.4 };
 /** Inside a session: how far outside the figure its symbols circle, and their radius at most and on a 500 high view. */
 const HUB = { out: 18, max: 12, r: 9 };
+/** How far in pixels from a build's ring a pointer still means it. The nearer of two rings wins. */
+const RIM_GRIP = 10;
 /** A solid is drawn at about 0.45 of the size the painter is given. */
 const SIZE_PER_RADIUS = 2.2;
 /** A workflow that ended: its steps fly into the session and the circle unwinds. */
@@ -201,6 +203,8 @@ export function createEngine(
   let scene: Scene = { bodies: [], center: null, busy: false };
   let shown: string | null = "";
   let hovered: string | null = null;
+  /** Whether what is under the pointer is a build's ring. */
+  let onRim = false;
   let here = new Set<string>();
   let pointer: { clientX: number; clientY: number } | null = null;
   /** `height` is what can be seen, below `top`, the covered part left out. */
@@ -228,7 +232,10 @@ export function createEngine(
   /** The runs now opening into their circles. */
   const opening = new Map<string, { seed: { dx: number; dy: number; r: number; node: Node }; t: number }>();
   /** Everything a pointer can land on, in scene coordinates, from the last frame. */
-  let targets: { node: Node; x: number; y: number; reach: number; solid: number }[] = [];
+  /** `dot` marks an agent on a build's ring: the pointer means the ring there, not the agent. */
+  let targets: { node: Node; x: number; y: number; reach: number; solid: number; dot?: boolean }[] = [];
+  /** The build rings of the last frame, each for its issue's session; `spread` is how far its agents reach off it. */
+  let rims: { node: Node; x: number; y: number; radius: number; spread: number }[] = [];
   /** How the layout sized each shape, and the symbols it drew in place of several. */
   let sizes = new Map<string, Size>();
   let sums: Sum[] = [];
@@ -389,7 +396,8 @@ export function createEngine(
     return tag;
   }
 
-  function card(node: Node, open: boolean): string {
+  /** `ring`: the card of a build's ring, where a click never looks inside. */
+  function card(node: Node, open: boolean, ring = false): string {
     const short = node.name.length > 30 && !open ? `${node.name.slice(0, 29)}…` : node.name;
     if (!open) return short;
     const lines = [short.slice(0, 70), node.reason ?? STATE_WORDS[node.state]];
@@ -399,7 +407,7 @@ export function createEngine(
     if (node.host) lines.push(`on ${node.host}`);
     for (const child of node.children.slice(0, MAX_MOONS)) lines.push(`↳ ${child.name.slice(0, 50)}`);
     if (node.children.length > MAX_MOONS) lines.push(`↳ ${node.children.length - MAX_MOONS} more`);
-    lines.push(node.children.length ? "click to look inside" : "click to open");
+    lines.push(node.children.length && !ring ? "click to look inside" : "click to open");
     return lines.join("\n");
   }
 
@@ -633,7 +641,11 @@ export function createEngine(
 
   /** A build's ring round its lead, with all it has on it. */
   function drawBuild(ring: BuildRing, time: number) {
-    drawCircle(ring.x, ring.y, ring.radius, 1);
+    const tint = tintOf(ring.node);
+    if (tint === RED_RGB || tint === GREEN_RGB) drawLit(ring, tint, ring.node.state === "waiting" ? 0.25 + 0.75 * flash(time) : 1);
+    else drawCircle(ring.x, ring.y, ring.radius, 1);
+    rims.push({ node: ring.node, x: ring.x, y: ring.y, radius: ring.radius, spread: Math.max(0, ...ring.dots.map((dot) => dot.r * 1.4)) });
+    sums.push(...ring.sums);
     const ctx = near.getContext("2d");
     const middle = middleOf();
     const solid = (spot: BuildRing["dots"][number], i: number) =>
@@ -651,7 +663,8 @@ export function createEngine(
       }
     });
     ring.leaves.forEach(solid);
-    for (const { node, x, y, r } of [...ring.dots, ...ring.leaves]) targets.push({ node, x, y, reach: r * 1.4, solid: r });
+    for (const { node, x, y, r } of ring.dots) targets.push({ node, x, y, reach: r * 1.4, solid: r, dot: true });
+    for (const { node, x, y, r } of ring.leaves) targets.push({ node, x, y, reach: r * 1.4, solid: r });
     ring.sums.forEach((sum, i) => drawSum(sum, i, time));
     for (const service of ring.services) {
       ctx.save();
@@ -666,6 +679,22 @@ export function createEngine(
     ring.pulls.forEach((spot, i) =>
       ridden.push({ pull: pulls[i]!, x: middle.x + spot.x, y: middle.y + spot.y, outward: spot.angle, bare }),
     );
+  }
+
+  /** A ring that needs you, or has an answer you have not read: its colour, with a glow round it. */
+  function drawLit(ring: BuildRing, tint: number[], strength: number) {
+    const ctx = far.getContext("2d");
+    const middle = middleOf();
+    ctx.save();
+    ctx.strokeStyle = `rgb(${tint})`;
+    ctx.beginPath();
+    ctx.arc(middle.x + ring.x, middle.y + ring.y, ring.radius, 0, Math.PI * 2);
+    for (const [width, alpha] of [[7, 0.3], [2, 1]] as const) {
+      ctx.lineWidth = width;
+      ctx.globalAlpha = alpha * strength;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /** Inside a lead: its builds on rings round the figure, outside all else of it. */
@@ -807,7 +836,7 @@ export function createEngine(
   function drawLabels() {
     const { width, height, scale, top } = view;
     const seen = new Set<string>();
-    for (const { node, x, y, reach } of targets) {
+    for (const { node, x, y, reach, rim } of labelled()) {
       const open = hovered === node.key;
       const current = holds(node, here);
       // Names show under the pointer only: what needs you blinks instead.
@@ -819,7 +848,7 @@ export function createEngine(
         ? `${node.name.length > 34 ? `${node.name.slice(0, 33)}…` : node.name}\n${node.project} · ${node.pulls?.[0]?.state}`
         : small
         ? `${node.name.length > 26 ? `${node.name.slice(0, 25)}…` : node.name}${open ? `\n${[node.reason ?? STATE_WORDS[node.state], ...details(node, settings)].join("\n")}` : ""}`
-        : card(node, open);
+        : card(node, open, rim);
       const running = node.children.filter((c) => c.kind === "subagent" && c.state === "working").length;
       const tasks = node.children.filter((c) => c.kind === "task").length;
       const counts = [running ? `${running} sub` : "", tasks ? `${tasks} task` : ""].filter(Boolean);
@@ -852,6 +881,13 @@ export function createEngine(
       tag.remove();
       tags.delete(id);
     }
+  }
+
+  /** What may carry a name. A ring has no one place, so its card is at the pointer. */
+  function labelled(): { node: Node; x: number; y: number; reach: number; rim?: boolean }[] {
+    const rim = onRim ? rims.find((r) => r.node.key === hovered) : undefined;
+    if (!rim || !pointer) return targets.filter((t) => !t.dot);
+    return [{ node: rim.node, ...inScene(pointer), reach: 14, rim: true }];
   }
 
   /** From a session to one it waits for: dashes that run towards the one at work. */
@@ -1433,7 +1469,8 @@ export function createEngine(
     hubBuilds = ringsRound(scene.center, now);
     const plan = arrange(now, elapsed);
     sizes = plan?.sizes ?? new Map();
-    sums = plan?.sums ?? [];
+    // A copy: what rides on the build rings is added as they are drawn.
+    sums = [...(plan?.sums ?? [])];
     // A workspace of several sessions has no shape of its own.
     const bare = new Set(plan ? scene.bodies.filter((b) => !plan.spots.has(b.key)).map((b) => b.key) : []);
     let crew = orbitFrame.crew.filter((cm: any) => !bare.has(cm.id));
@@ -1465,6 +1502,7 @@ export function createEngine(
       drawBody((cm.depth >= 0.5 ? near : far).getContext("2d"), cm, byKey.get(cm.id)!, now);
     const overlay = over.getContext("2d");
     targets = [];
+    rims = [];
     pullHits = [];
     ridden = [];
     for (const cm of crew) {
@@ -1567,32 +1605,57 @@ export function createEngine(
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
     // Something may drift under a resting pointer.
-    if (pointer && !hovered) hovered = hit(pointer)?.key ?? null;
+    if (pointer && !hovered) point(hit(pointer));
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
     drawLabels();
   }
 
-  function hit(event: { clientX: number; clientY: number }): Node | null {
+  /** Where an event is, in scene coordinates. */
+  function inScene(event: { clientX: number; clientY: number }) {
     const rect = host.getBoundingClientRect();
-    const x = (event.clientX - rect.left - view.width / 2) / view.scale;
-    const y = (event.clientY - rect.top - view.top - view.height / 2) / view.scale;
-    let best: Node | null = null;
+    return {
+      x: (event.clientX - rect.left - view.width / 2) / view.scale,
+      y: (event.clientY - rect.top - view.top - view.height / 2) / view.scale,
+    };
+  }
+
+  /** What is under the pointer: a shape, or with `rim` the build whose ring it is. */
+  function hit(event: { clientX: number; clientY: number }): { node: Node; rim?: boolean } | null {
+    const { x, y } = inScene(event);
+    let best: (typeof targets)[number] | null = null;
     let near2 = Number.POSITIVE_INFINITY;
     for (const target of targets) {
+      if (target.dot) continue;
       const d = Math.hypot(target.x - x, target.y - y);
       // What waits for you is easier to hit.
       const reach = Math.max(14, target.reach) * (target.node.state === "waiting" ? 1.7 : 1);
       if (d < reach && d < near2) {
-        best = target.node;
+        best = target;
         near2 = d;
       }
     }
-    return best;
+    // On a shape itself it is that; else a ring comes before the room round a shape.
+    if (best && near2 < best.solid) return { node: best.node };
+    let rim: (typeof rims)[number] | null = null;
+    let off = Number.POSITIVE_INFINITY;
+    for (const ring of rims) {
+      const d = Math.abs(Math.hypot(ring.x - x, ring.y - y) - ring.radius);
+      if (d < Math.max(RIM_GRIP / view.scale, ring.spread) && d < off) {
+        rim = ring;
+        off = d;
+      }
+    }
+    if (rim) return { node: rim.node, rim: true };
+    return best && { node: best.node };
+  }
+  function point(at: ReturnType<typeof hit>) {
+    hovered = at?.node.key ?? null;
+    onRim = !!at?.rim;
   }
   // The pick holds until the pointer moves off, so a drifting body keeps its card and click.
   const onMove = (event: any) => {
     pointer = { clientX: event.clientX, clientY: event.clientY };
-    hovered = hit(pointer)?.key ?? null;
+    point(hit(pointer));
     const rect = figure.getBoundingClientRect();
     const size = rect.width || 1;
     sim?.pointer.move(
@@ -1609,7 +1672,9 @@ export function createEngine(
     // The diamond comes before the shape it sits on.
     const url = pullAt(event);
     if (url) return openPull(url);
-    const node = targets.find((t) => t.node.key === hovered)?.node ?? hit(event);
+    const held = onRim ? rims.find((r) => r.node.key === hovered) : targets.find((t) => !t.dot && t.node.key === hovered);
+    const at = held ? { node: held.node, rim: onRim } : hit(event);
+    const node = at?.node;
     hovered = null;
     pointer = null;
     // A pull request without a session opens on GitHub.
@@ -1617,6 +1682,8 @@ export function createEngine(
       openPull(node.pulls[0].url);
       return;
     }
+    // A ring or a dot on it is its issue's session, whatever hangs under that.
+    if (node && at.rim) return handlers.onOpen(node);
     if (node) {
       // To accept a request you need the chat, whatever else hangs under it. The small view
       // goes to the chat too when only subagents do.

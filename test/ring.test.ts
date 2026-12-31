@@ -24,6 +24,8 @@ let lines: { from: number[]; to: number[] }[] = [];
 let wires: { x: number; y: number }[] = [];
 let texts: { text: string; x: number; y: number }[] = [];
 let frame: (now: number) => void = () => {};
+/** Every element made, the hover cards among them. */
+let elements: Record<string, any>[] = [];
 const context = () => {
   let arc: Omit<(typeof circles)[number], "color"> | null = null;
   let pen = [0, 0];
@@ -35,7 +37,7 @@ const context = () => {
     fillText: (text: string, x: number, y: number) => texts.push({ text, x, y }),
     arc: (x: number, y: number, r: number, from: number, to: number) => (arc = { x, y, r, sweep: (to - from) / (Math.PI * 2) }),
     stroke: () => {
-      if (arc && ["#ffa257", "#d9ccff"].includes(ctx.strokeStyle)) circles.push({ ...arc, color: ctx.strokeStyle });
+      if (arc && /^(#ffa257|#d9ccff|rgb\()/.test(String(ctx.strokeStyle))) circles.push({ ...arc, color: ctx.strokeStyle });
       else if (!arc && path.length && ctx.strokeStyle === "#d9ccff") {
         const mean = (i: number) => path.reduce((sum, point) => sum + point[i]!, 0) / path.length;
         wires.push({ x: mean(0), y: mean(1) });
@@ -54,7 +56,9 @@ Object.assign(globalThis, {
   document: nothing({
     createElement: () => {
       const ctx = context();
-      return nothing({ ...size, getContext: () => ctx });
+      const own: Record<string, any> = { ...size, getContext: () => ctx, style: nothing(), remove: () => (own.textContent = "") };
+      elements.push(own);
+      return nothing(own);
     },
   }),
   ResizeObserver: nothing(),
@@ -90,14 +94,30 @@ function scene(view: View, n: number) {
 
 function open() {
   let opened = "";
+  let drilled = "";
   const host = nothing({
     ...size,
     addEventListener: (type: string, listener: (event: any) => void) => (listeners[type] = listener),
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 760, height: 600 }),
   });
-  const engine = createEngine(host, { onDrill: () => {}, onOpen: (node: { name: string }) => (opened = node.name) });
+  const engine = createEngine(host, { onDrill: (key: string) => (drilled = key), onOpen: (node: { name: string }) => (opened = node.name) });
   let now = performance.now();
+  elements = elements.filter((element) => element.textContent);
   return {
+    /** The session a click or tap drilled into. */
+    drilled: () => drilled,
+    /** What the hover cards say. */
+    cards: () => elements.map((element) => element.textContent).filter((text) => typeof text === "string" && text),
+    hover(x: number, y: number) {
+      listeners.pointermove!({ clientX: x * scale, clientY: y * scale });
+    },
+    /** A phone's tap: a click without the pointer having moved there first. */
+    tap(x: number, y: number) {
+      opened = "";
+      listeners.pointerleave!({});
+      listeners.click!({ clientX: x * scale, clientY: y * scale });
+      return opened;
+    },
     set: (view: View, n: number) => engine.set(scene(view, n)),
     show: (given: unknown) => engine.set(given),
     wait(ms: number) {
@@ -204,7 +224,7 @@ for (const view of ["overview", "inside", "machines"] as const)
   });
 
 /** A project lead with two issue builds and a chat; `waits` adds a run of the lead's own. */
-function project(view: View, workflow: boolean, waits = false) {
+function project(view: View, workflow: boolean, waits = false, first: Record<string, unknown> = {}) {
   const session = (id: string, title: string, parentId: string | null, steps: number, role: string | null = null) => ({
     id,
     workspaceId: id,
@@ -218,11 +238,11 @@ function project(view: View, workflow: boolean, waits = false) {
   });
   const sessions = [
     session("lead", "Lead", null, waits ? 2 : 0, "project-lead"),
-    session("b2", "Build #2", "lead", 2),
+    { ...session("b2", "Build #2", "lead", 2), ...first },
     session("b9", "Build #9", "lead", 3),
     session("chat", "Chat", "lead", 0),
   ];
-  const workspaces = sessions.map((s) => ({ id: s.id, name: s.title, status: "running" }));
+  const workspaces = sessions.map((s) => ({ id: s.id, name: s.title, status: s.status === "idle" ? "done" : "running" }));
   const tree = buildTree([{ serverId: "a", label: "a", sessions, workspaces }], "a");
   const other = buildTree([host2()], "b");
   const center = view === "inside" ? tree[0]! : null;
@@ -256,7 +276,7 @@ for (const view of ["overview", "inside", "machines"] as const)
         for (const [ring, key, n] of [[inner!, "b2", 2], [outer!, "b9", 3]] as const)
           for (let i = 0; i < n; i++) {
             const angle = stepAngle(i, now);
-            assert.equal(orbit.click(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r), `${key} ${i}`);
+            assert.equal(orbit.click(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r), `Build #${key.slice(1)}`);
           }
       });
 
@@ -323,4 +343,80 @@ for (const view of ["overview", "inside", "machines"] as const)
         assert.deepEqual([click(first), click(first + 1)], ["watch", "helper"], where);
       }
     }
+  });
+
+for (const view of ["overview", "inside", "machines"] as const)
+  for (const summed of [true, false])
+    test(`${view}: a ring between its agents belongs to its build, ${summed ? "as dots" : "in full"}`, () => {
+      const orbit = open();
+      orbit.show(project(view, summed));
+      const now = orbit.wait(16);
+      const [inner, outer] = whole().filter((c) => c.r > 14).sort((a, b) => a.r - b.r);
+      const gap = outer!.r - inner!.r;
+      // Opposite the first agent, where neither ring has anything.
+      const angle = stepAngle(0, now) + Math.PI;
+      const at = (r: number) => [inner!.x + Math.cos(angle) * r, inner!.y + Math.sin(angle) * r] as const;
+      for (const [r, name] of [[inner!.r, "Build #2"], [outer!.r, "Build #9"], [inner!.r + gap * 0.3, "Build #2"], [outer!.r - gap * 0.3, "Build #9"]] as const) {
+        assert.equal(orbit.click(...at(r)), name);
+        assert.equal(orbit.tap(...at(r)), name);
+      }
+      // A build is opened, never looked inside.
+      assert.equal(orbit.drilled(), "");
+    });
+
+test("the lead and the background behave as before", () => {
+  const orbit = open();
+  orbit.show(project("inside", true));
+  orbit.wait(16);
+  const ring = whole().find((c) => c.r > 14)!;
+  assert.equal(orbit.click(ring.x, ring.y), "Lead");
+  assert.equal(orbit.click(2, 2), "");
+});
+
+for (const summed of [true, false])
+  test(`hovering a ring or an agent shows its build, ${summed ? "as dots" : "in full"}`, () => {
+    const orbit = open();
+    orbit.show(project("overview", summed));
+    const now = orbit.wait(16);
+    const [inner] = whole().filter((c) => c.r > 14).sort((a, b) => a.r - b.r);
+    for (const angle of [stepAngle(0, now), stepAngle(0, now) + Math.PI]) {
+      orbit.hover(inner!.x + Math.cos(angle) * inner!.r, inner!.y + Math.sin(angle) * inner!.r);
+      orbit.wait(16);
+      const [card, ...others] = orbit.cards();
+      assert.deepEqual(others, []);
+      assert.match(card!, /^Build #2\n[\s\S]*click to open$/);
+    }
+    orbit.hover(2, 2);
+    orbit.wait(16);
+    assert.deepEqual(orbit.cards(), []);
+  });
+
+test("hovering a ring counts what is summarised on it", () => {
+  const orbit = open();
+  orbit.show(loaded("overview", { subagents: true, tools: true, workflow: true }));
+  const now = orbit.wait(16);
+  const ring = whole().find((c) => c.r > 14)!;
+  const angle = stepAngle(0, now) + Math.PI;
+  orbit.hover(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r);
+  orbit.wait(16);
+  assert.match(orbit.cards().join(), /1 tools · 1 tasks · 1 subagents/);
+});
+
+const RED = "rgb(255,77,79)";
+const GREEN = "rgb(74,222,128)";
+for (const view of ["overview", "inside", "machines"] as const)
+  test(`${view}: only the ring of the build that needs you is lit`, () => {
+    const orbit = open();
+    const colors = (state: Record<string, unknown>) => {
+      orbit.show(project(view, true, false, state));
+      orbit.wait(16);
+      // Each ring's own circle, the inner first: a lit one glows round it too.
+      const rings = circles.filter((c) => c.r > 14 && c.sweep > 0.999).sort((a, b) => a.r - b.r);
+      return [...new Map(rings.map((c) => [c.r, c.color])).values()];
+    };
+    assert.deepEqual(colors({ waiting: true }), [RED, "#ffa257"]);
+    assert.deepEqual(colors({ status: "error" }), [RED, "#ffa257"]);
+    // Finished: nothing under it runs.
+    assert.deepEqual(colors({ status: "idle", unread: true, subagents: [] }), [GREEN, "#ffa257"]);
+    assert.deepEqual(colors({}), ["#ffa257", "#ffa257"]);
   });
