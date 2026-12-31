@@ -349,6 +349,28 @@ export function findDirector(nodes: readonly Node[]): Node | null {
   return null;
 }
 
+/** The nodes outside the way to `key`: its siblings and everything beside its ancestors. */
+function beside(nodes: readonly Node[], key: string): Node[] {
+  return nodes.flatMap((node) => {
+    if (node.key === key) return [];
+    return pathTo(node.children, key).length ? beside(node.children, key) : [node];
+  });
+}
+
+/**
+ * What circles the figure. A director never hides the other sessions: they stay beside it,
+ * and its own children, the leads among them, orbit it too.
+ */
+export function sceneBodies(tree: readonly Node[], center: Node | null): Node[] {
+  if (!center) return [...tree];
+  return center.role === "director" ? [...center.children, ...beside(tree, center.key)] : center.children;
+}
+
+/** Whether a line joins the figure, a director, to this lead: a live project lead under it. */
+export function hasLeadLine(center: Node | null, node: Node): boolean {
+  return center?.role === "director" && node.role === "project-lead" && node.state !== "inactive" && center.children.some((c) => c.key === node.key);
+}
+
 /** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
 export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): Node[] {
   return nodes.flatMap((node) => {

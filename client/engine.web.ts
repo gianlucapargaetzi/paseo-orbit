@@ -9,7 +9,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { layout, shownMoons, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing } from "./layout";
-import { hasSteps, type Node, type Pull, type State } from "./model";
+import { hasLeadLine, hasSteps, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -768,6 +768,21 @@ export function createEngine(
     ctx.restore();
   }
 
+  /** From a director to one of its leads: a solid line, faint, so it reads as a tie and not as work. */
+  function drawTie(ctx: any, toX: number, toY: number) {
+    const cx = view.width / 2 / view.scale;
+    const cy = full.height / 2 / view.scale;
+    ctx.save();
+    ctx.strokeStyle = "#7fdcff";
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + toX, cy + toY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
   /** A shape that is not one of the orbit's bodies: it circles one. */
@@ -1313,6 +1328,8 @@ export function createEngine(
       // Looking inside a session, the link starts at the figure.
       if (linked(node) && scene.center?.children.some((c) => c.key === node.key))
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
+      // A director is joined to each of its live leads, whatever they do.
+      else if (hasLeadLine(scene.center, node)) drawTie(far.getContext("2d"), cm.x, cm.y);
       if (!plan) drawMoons(cm, node, now);
     }
     // The layout draws its own circles.

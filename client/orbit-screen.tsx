@@ -14,6 +14,7 @@ import {
   type Node,
   onlyActive,
   pathTo,
+  sceneBodies,
   seenWorking,
   type Target,
 } from "./model";
@@ -87,7 +88,7 @@ function Orbit({
   // Today's constellation, counted from the whole tree like in the sidebar.
   const stars = useMemo(() => starsToday(buildTree(hosts, screenHost)), [hosts, screenHost]);
   const scene = useMemo(() => {
-    const bodies = center ? center.children : tree;
+    const bodies = sceneBodies(tree, center);
     return {
       bodies,
       center,
