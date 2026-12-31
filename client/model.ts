@@ -342,6 +342,11 @@ export function hasSteps(node: Node): boolean {
   return node.children.some((child) => child.step || hasSteps(child));
 }
 
+/** Whether issue builds hang under a node, at any depth. */
+export function hasBuilds(node: Node): boolean {
+  return node.children.some((child) => child.issue !== undefined || hasBuilds(child));
+}
+
 /** The way from the top to a node, the node last; empty when it is not there. */
 export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   for (const node of nodes) {
@@ -494,4 +499,28 @@ export function needingYou(nodes: readonly Node[]): Node[] {
       : []),
     ...needingYou(node.children),
   ]);
+}
+
+/**
+ * What the sidebar draws: what is active now, under the director if there is one, who is then
+ * the figure. `all` is the whole tree; `keepMerged` and `hideIdle` are in milliseconds.
+ */
+export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle: number, now: number) {
+  const tree = dropIdle(onlyActive(dropDonePulls(all, keepMerged, now), true), hideIdle, now);
+  const center = findDirector(tree);
+  const shown = center ? center.children : tree;
+  // Whatever waits for you blinks here, also when it sits deeper or outside the director.
+  const seen = new Set<string>();
+  const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
+  shown.forEach(see);
+  if (center) see(center);
+  // A build is on its lead's ring however deep the lead is shown, so it is never a shape too.
+  const ringed = (node: Node) => {
+    if (node.issue !== undefined) seen.add(node.key);
+    node.children.forEach(ringed);
+  };
+  shown.forEach(ringed);
+  // Under a director, pull requests without a session of their own stay in sight.
+  const loose = center ? tree.filter((node) => node.kind === "pull") : [];
+  return { bodies: [...shown, ...loose, ...needingYou(all).filter((node) => !seen.has(node.key))], center };
 }

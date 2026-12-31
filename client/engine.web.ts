@@ -9,7 +9,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
-import { hasSteps, type Node, type Pull, type State } from "./model";
+import { hasSteps, hasBuilds, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -1273,8 +1273,8 @@ export function createEngine(
     const outer = runs.at(-1)?.radius;
     others.forEach((moon, i) => {
       const angle = around(i, places, time, 2200);
-      // A session with steps under it sits further out, to leave room for its own ring.
-      const out = hasSteps(moon) ? 1.7 : 1;
+      // A session with steps or builds under it sits further out, to leave room for its own ring.
+      const out = hasSteps(moon) || hasBuilds(moon) ? 1.7 : 1;
       let x = cm.x + Math.cos(angle) * (outer ? outer + size : cm.size * 1.25) * out;
       let y = cm.y + Math.sin(angle) * (outer ? outer + size : cm.size * 0.7) * out;
       // A ring of rings can reach past the edge of a narrow view.
@@ -1287,7 +1287,7 @@ export function createEngine(
       const depth = (Math.sin(angle) + 1) / 2;
       if (linked(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
       drawSmall(moon, x, y, depth, size, i, time);
-      // Its steps are shown from here too, so a build is seen without looking inside anything.
+      // Its steps and build rings are shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
     symbols.forEach((symbol, n) => {

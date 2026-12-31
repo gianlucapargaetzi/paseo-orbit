@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropDonePulls, dropFinished, dropIdle, dropMerged, findDirector, needingYou, type Node, onlyActive, seenWorking } from "./model";
+import { buildTree, dropFinished, dropMerged, seenWorking, sidebarShapes } from "./model";
 import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
@@ -54,18 +54,7 @@ function Mini({
     [hosts, screenHost],
   );
   const scene = useMemo(() => {
-    const kept = dropDonePulls(all, (Number(settings.keepMerged) || 3) * 60_000, Date.now());
-    const tree = dropIdle(onlyActive(kept, true), Number(settings.hideIdle) * 60_000, Date.now());
-    const center = findDirector(tree);
-    const shown = center ? center.children : tree;
-    // Whatever waits for you blinks here, also when it sits deeper or outside the director.
-    const seen = new Set<string>();
-    const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
-    shown.forEach(see);
-    if (center) see(center);
-    // Under a director, pull requests without a session of their own stay in sight.
-    const loose = center ? tree.filter((node) => node.kind === "pull") : [];
-    const bodies = [...shown, ...loose, ...needingYou(all).filter((node) => !seen.has(node.key))];
+    const { bodies, center } = sidebarShapes(all, (Number(settings.keepMerged) || 3) * 60_000, Number(settings.hideIdle) * 60_000, Date.now());
     return {
       bodies,
       center,

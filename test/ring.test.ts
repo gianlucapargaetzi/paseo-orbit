@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { stepAngle } from "../client/layout.ts";
-import { buildTree, workflowSteps } from "../client/model.ts";
+import { buildTree, sidebarShapes, workflowSteps } from "../client/model.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
 
 /** Any canvas, element or observer: everything is there and does nothing. */
@@ -463,3 +463,79 @@ for (const view of ["overview", "inside", "machines"] as const)
     orbit.wait(16);
     assert.equal(looks.length, 0);
   });
+
+/** Where the project lead is, in what the sidebar shows. `run`: the director has a workflow of its own. */
+type Place = "beside a chat" | "nested" | "under a director" | "deep under a director" | "in a workspace under a director";
+type Member = { id: string; parent?: string; workspace?: string; role?: string; title?: string } & Record<string, unknown>;
+
+const member = ({ id, parent, workspace, role, title, ...over }: Member) => ({
+  id,
+  workspaceId: workspace ?? id,
+  title: title ?? id,
+  status: "running",
+  waiting: false,
+  parentId: parent ?? null,
+  parentHost: null,
+  role: role ?? null,
+  subagents: [],
+  ...over,
+});
+
+/** The sidebar's shapes for these sessions; `machines` adds a second host, grouped by machine. */
+function sidebar(members: Member[], machines = false) {
+  const sessions = members.map(member);
+  const workspaces = [...new Set(sessions.map((s) => s.workspaceId))].map((id) => ({ id, name: id, status: "running" }));
+  const hosts = [{ serverId: "a", label: "a", sessions, workspaces }, ...(machines ? [host2()] : [])];
+  const { bodies, center } = sidebarShapes(buildTree(hosts, "a"), 180_000, 0, Date.now());
+  return { bodies, center, busy: true, settings: { ...DEFAULT_SETTINGS, perMachine: machines } };
+}
+
+/** A lead with one issue build, which has no agents yet. */
+function led(place: Place, state: Record<string, unknown>, run = false): Member[] {
+  const director: Member = {
+    id: "boss",
+    role: "director",
+    subagents: run ? workflowSteps({ "orbit.steps": [{ id: "0", label: "s", run: "r", state: "running", going: true }] }, "running") : [],
+  };
+  const lead: Member = { id: "lead", role: "project-lead" };
+  const around: Record<Place, Member[]> = {
+    "beside a chat": [{ ...lead, workspace: "w" }, { id: "chat", workspace: "w" }],
+    nested: [{ id: "top" }, { ...lead, parent: "top" }],
+    "under a director": [director, { ...lead, parent: "boss" }],
+    "deep under a director": [director, { id: "top", parent: "boss" }, { id: "mid", parent: "top" }, { ...lead, parent: "mid" }],
+    "in a workspace under a director": [director, { ...lead, parent: "boss", workspace: "w" }, { id: "chat", parent: "boss", workspace: "w" }],
+  };
+  return [...around[place], { id: "build", parent: "lead", title: "Build #5", ...state }];
+}
+
+const STATES = [["waiting", { waiting: true }, RED], ["failed", { status: "error" }, RED], ["working", {}, "#ffa257"]] as const;
+
+for (const place of ["beside a chat", "nested", "under a director", "deep under a director", "in a workspace under a director"] as const)
+  for (const [name, state, color] of STATES)
+    for (const [how, machines, run] of [["", false, false], [", by machine", true, false], [", beside the director's run", false, true]] as const) {
+      // Machines group only without a director, and only a director has the run.
+      const directed = place.includes("director");
+      if ((machines && directed) || (run && !directed)) continue;
+      test(`sidebar: a ${name} build of a lead ${place}${how} is one ring and no shape`, () => {
+        const scene = sidebar(led(place, state, run), machines);
+        assert.deepEqual(scene.bodies.filter((body) => body.key === "a:build"), []);
+        const orbit = open();
+        orbit.show(scene);
+        orbit.wait(16);
+        const rings = circles.filter((c) => c.color === color && c.r > 14 && c.sweep > 0.999);
+        // The director's own run is summarised, so every circle this large is a ring.
+        assert.equal(new Set(rings.map((c) => c.r)).size, 1);
+      });
+    }
+
+test("sidebar: a waiting build of a lead outside the director still gets a shape", () => {
+  const scene = sidebar([{ id: "boss", role: "director" }, ...led("nested", { waiting: true })]);
+  assert.deepEqual(scene.bodies.map((body) => body.key), ["a:build"]);
+});
+
+test("sidebar: a waiting chat, or a build without a lead, deeper than what is drawn still gets a shape", () => {
+  for (const title of ["Chat", "Build #5"]) {
+    const scene = sidebar([{ id: "top" }, { id: "mid", parent: "top" }, { id: "low", parent: "mid", title, waiting: true }]);
+    assert.deepEqual(scene.bodies.map((body) => body.key), ["a:top", "a:low"]);
+  }
+});
