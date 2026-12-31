@@ -165,8 +165,8 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
   };
   const pulled = new Set(["c0", "c2"]);
   // How far a pull request circling a session reaches, as the engine reckons it.
-  const outer = (of: { key: string }, own: number, _run: number, level: number) =>
-    pulled.has(of.key) ? (level === 5 ? own * 1.6 : own * 2.2 * 0.55 + 34) : 0;
+  const outer = (of: { key: string }, own: number, _run: number, bare: boolean) =>
+    pulled.has(of.key) ? (bare ? own * 1.6 : own * 2.2 * 0.55 + 34) : 0;
   for (let n = 1; n <= 6; n++) {
     const kids = Array.from({ length: n }, (_, i) => node(`c${i}`));
     const bodies = [node("lead", [...kids, node("task", [], "task")]), node("other")];
@@ -176,7 +176,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
         const family = [...spots.values()].filter((spot) => spot.key !== "other");
         const where = `${n} in ${view} at ${now}`;
         for (const spot of spots.values()) {
-          const reach = Math.max(spot.r, outer(spot.node, spot.r, 0, sizes.get(spot.key)?.level ?? 0));
+          const reach = Math.max(spot.r, outer(spot.node, spot.r, 0, sizes.get(spot.key)?.bare ?? false));
           const clear = Math.hypot(spot.x, spot.y) - reach - box.robot;
           assert.ok(clear >= 12, `${where}: ${spot.key} is ${clear.toFixed(1)} off the figure`);
           const past = Math.max(Math.abs(spot.x) + reach - box.width / 2, Math.abs(spot.y) + reach - box.height / 2);
@@ -192,10 +192,10 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
 
 test("pull request numbers get room of their own until space runs out", () => {
   const kids = (n: number) => [node("lead", Array.from({ length: n }, (_, i) => node(`c${i}`)))];
-  const outer = (of: { key: string }, own: number, _run: number, level: number) => (of.key === "c0" ? (level === 5 ? own * 1.6 : own * 1.2 + 34) : 0);
-  const level = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, textSize: 12, textWidth, now: 0, outer }).sizes.get("c0")!.level;
-  assert.equal(level(1), 0);
-  assert.equal(level(6), 5);
+  const outer = (of: { key: string }, own: number, _run: number, bare: boolean) => (of.key === "c0" ? (bare ? own * 1.6 : own * 1.2 + 34) : 0);
+  const level = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, textSize: 12, textWidth, now: 0, outer }).sizes.get("c0")!.bare;
+  assert.equal(level(1), false);
+  assert.equal(level(6), true);
 });
 
 // A session with a bit of everything circling it, and as many sessions under it as asked for.
@@ -211,32 +211,68 @@ const busy = (kids: number) => [
   ]),
 ];
 const small = { width: 530, height: 330, robot: 52, grow: 1.35, trim: 0.85, textSize: 12, textWidth, now: 0, tools: (of: { key: string }) => (of.key === "lead" ? 2 : 0) };
+const views = {
+  sidebar: small,
+  medium: { ...small, ...boxes.full, grow: 1, trim: 1 },
+  large: { ...small, width: 1600, height: 1000, robot: 67, grow: 1, trim: 1 },
+};
 const kinds = (of: { sums: { kind: string }[] }) => of.sums.map((sum) => sum.kind).sort();
+const combinations = [0, 1, 2, 3, 4, 5, 6, 7].map((bits) => ({ subagents: !!(bits & 1), tools: !!(bits & 2), workflow: !!(bits & 4) }));
+/** Background tasks go with the subagents. */
+const expected = (summed: (typeof combinations)[number]) =>
+  [...(summed.subagents ? ["subagents", "tasks"] : []), ...(summed.tools ? ["tools"] : []), ...(summed.workflow ? ["workflow"] : [])].sort();
 
-test("what circles a session is summarised only as far as room runs out, tools first and the workflow last", () => {
-  const roomy = layout(busy(0), { ...small, ...boxes.full, grow: 1, trim: 1 });
-  assert.deepEqual(kinds(roomy), []);
-  const order = ["tools", "tasks", "subagents", "workflow"];
-  let before = 0;
-  for (let n = 0; n <= 6; n++) {
-    const seen = kinds(layout(busy(n), small));
-    assert.deepEqual(seen, order.slice(0, seen.length).sort(), `${n} sessions under it: ${seen}`);
-    assert.ok(seen.length >= before, `${n} sessions under it`);
-    before = seen.length;
-  }
-  assert.equal(before, 4);
+test("each kind is summarised by its toggle alone, the same in every size of view", () => {
+  for (const summed of combinations)
+    for (const [view, box] of Object.entries(views))
+      for (const kids of [0, 3, 6]) {
+        const out = layout(busy(kids), { ...box, summed });
+        const where = `${JSON.stringify(summed)} ${view} with ${kids} sessions`;
+        assert.deepEqual(kinds(out), expected(summed), where);
+        assert.equal(out.spots.has("a1") && out.spots.has("t1"), !summed.subagents, where);
+        assert.equal(out.spots.has("w1") && out.runs.length === 1, !summed.workflow, where);
+      }
 });
 
-test("summaries share one circle round their session, and open again once there is room", () => {
-  const memory = { ks: new Map(), offsets: new Map(), levels: new Map(), cast: "" };
-  const tight = layout(busy(6), { ...small, memory, elapsed: 16 });
-  const lead = tight.spots.get("lead")!;
-  const out = tight.sums.map((sum) => Math.hypot(sum.x - lead.x, sum.y - lead.y));
+test("a kind is summarised from the first one on", () => {
+  const one = [node("s", [node("a", [], "subagent"), step("w", "run")])];
+  const out = layout(one, { ...views.large, tools: () => 1, summed: { subagents: true, tools: true, workflow: true } });
+  assert.deepEqual(out.sums.map((sum) => [sum.kind, sum.count]), [["tools", 1], ["subagents", 1], ["workflow", 1]]);
+});
+
+test("what is drawn in full shrinks when it does not fit, clear of the figure", () => {
+  const family = () => [
+    ...busy(6),
+    node("other", [...Array.from({ length: 6 }, (_, i) => node(`o/a${i}`, [], "subagent")), ...Array.from({ length: 12 }, (_, i) => step(`o/w${i}`, "run"))]),
+  ];
+  const full = { subagents: false, tools: false, workflow: false };
+  for (let now = 0; now < 60_000; now += 997) {
+    const { spots, sums, sizes } = layout(family(), { ...small, now, summed: full });
+    assert.deepEqual(sums, []);
+    assert.equal(spots.size, 1 + 6 + 2 + 2 + 2 + 1 + 6 + 12);
+    for (const spot of spots.values()) assert.ok(Math.hypot(spot.x, spot.y) - spot.r >= small.robot, `${spot.key} at ${now}`);
+    assert.ok(sizes.get("lead")!.bare);
+  }
+});
+
+test("summaries share one circle round their session, and open again once switched off", () => {
+  const memory = { ks: new Map(), offsets: new Map(), bare: new Map(), cast: "" };
+  const on = { subagents: true, tools: true, workflow: true };
+  const summed = layout(busy(6), { ...small, memory, elapsed: 16, summed: on });
+  const lead = summed.spots.get("lead")!;
+  const out = summed.sums.map((sum) => Math.hypot(sum.x - lead.x, sum.y - lead.y));
   assert.equal(out.length, 4);
   assert.ok(Math.max(...out) - Math.min(...out) < 1e-6, `${out}`);
-  assert.equal(tight.runs.length, 0);
-  assert.ok(!tight.spots.has("t1") && !tight.spots.has("w1"));
-  const wide = layout(busy(0), { ...small, ...boxes.full, grow: 1, trim: 1, memory, elapsed: 16 });
-  assert.deepEqual(kinds(wide), []);
-  assert.ok(wide.spots.has("t1") && wide.spots.has("w1"));
+  assert.equal(summed.runs.length, 0);
+  assert.ok(!summed.spots.has("t1") && !summed.spots.has("w1"));
+  const open = layout(busy(0), { ...views.medium, memory, elapsed: 16, summed: { subagents: false, tools: false, workflow: false } });
+  assert.deepEqual(kinds(open), []);
+  assert.ok(open.spots.has("t1") && open.spots.has("w1"));
+});
+
+test("in full too, a family too large for its place shrinks by itself", () => {
+  const full = { subagents: false, tools: false, workflow: false };
+  const family = node("lead", [0, 1, 2].map((i) => worker(`b${i}`, 6, 2)));
+  const size = (bodies: any[]) => layout(bodies, { ...views.medium, outer: () => 60, summed: full }).spots.get("one")!.r;
+  assert.equal(size([node("one"), family]), size([node("one"), node("two")]));
 });

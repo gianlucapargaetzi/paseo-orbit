@@ -16,20 +16,20 @@ const nothing = (own: Record<string, any> = {}): any =>
   });
 
 /** The step circles of the last frame, and the scale the canvases are drawn at. */
-let circles: { x: number; y: number; r: number; sweep: number }[] = [];
+let circles: { x: number; y: number; r: number; sweep: number; color: string }[] = [];
 let scale = 1;
 /** The straight lines of the last frame. */
 let lines: { from: number[]; to: number[] }[] = [];
 let frame: (now: number) => void = () => {};
 const context = () => {
-  let arc: (typeof circles)[number] | null = null;
+  let arc: Omit<(typeof circles)[number], "color"> | null = null;
   let pen = [0, 0];
   const ctx = nothing({
     beginPath: () => (arc = null),
     moveTo: (x: number, y: number) => (pen = [x, y]),
     lineTo: (x: number, y: number) => lines.push({ from: pen, to: (pen = [x, y]) }),
     arc: (x: number, y: number, r: number, from: number, to: number) => (arc = { x, y, r, sweep: (to - from) / (Math.PI * 2) }),
-    stroke: () => arc && ctx.strokeStyle === "#ffa257" && circles.push(arc),
+    stroke: () => arc && ["#ffa257", "#d9ccff"].includes(ctx.strokeStyle) && circles.push({ ...arc, color: ctx.strokeStyle }),
     setTransform: (a: number) => a !== 1 && (scale = a),
     measureText: () => ({ width: 10 }),
   });
@@ -74,7 +74,7 @@ function scene(view: View, n: number) {
   });
   const tree = buildTree([host("a", "build", subagents), host("b", "other", [])], "a");
   const center = view === "inside" ? tree[0]! : null;
-  return { bodies: center ? center.children : tree, center, busy: true, settings: { ...DEFAULT_SETTINGS, perMachine: view === "machines" } };
+  return { bodies: center ? center.children : tree, center, busy: true, settings: { ...DEFAULT_SETTINGS, summariseWorkflow: false, perMachine: view === "machines" } };
 }
 
 function open() {
@@ -88,6 +88,7 @@ function open() {
   let now = performance.now();
   return {
     set: (view: View, n: number) => engine.set(scene(view, n)),
+    show: (given: unknown) => engine.set(given),
     wait(ms: number) {
       circles = [];
       lines = [];
@@ -103,7 +104,7 @@ function open() {
     },
   };
 }
-const whole = () => circles.filter((c) => c.sweep > 0.999);
+const whole = () => circles.filter((c) => c.color === "#ffa257" && c.sweep > 0.999);
 
 for (const view of ["overview", "inside", "machines"] as const)
   for (const n of [1, 2, 4])
@@ -145,3 +146,46 @@ for (const view of ["overview", "inside", "machines"] as const)
         );
       assert.deepEqual(lines.filter((line) => step(line.from) && step(line.to)), []);
     });
+
+// One session with a subagent, a tool in use and a run of two steps.
+function busy(view: View, summed: { subagents: boolean; tools: boolean; workflow: boolean }) {
+  const steps = ["0", "1"].map((id) => ({ id, label: `step ${id}`, run: "r", state: "running", going: true }));
+  const subagents = [{ id: "sub", label: "helper", running: true }, ...workflowSteps({ "orbit.steps": steps }, "running")];
+  const session = { id: "build", workspaceId: "build", title: "build", status: "running", waiting: false, parentId: null, parentHost: null, role: null, subagents, tools: ["github"] };
+  const tree = buildTree([{ serverId: "a", label: "a", sessions: [session], workspaces: [{ id: "build", name: "build", status: "running" }] }], "a");
+  const center = view === "inside" ? tree[0]! : null;
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    perMachine: view === "machines",
+    summariseSubagents: summed.subagents,
+    summariseTools: summed.tools,
+    summariseWorkflow: summed.workflow,
+  };
+  // Grouping by machine takes two of them.
+  const other = buildTree([{ serverId: "b", label: "b", sessions: [{ ...session, id: "other", workspaceId: "other", subagents: [], tools: [] }], workspaces: [{ id: "other", name: "other", status: "running" }] }], "b");
+  return { bodies: center ? center.children : view === "machines" ? [...tree, ...other] : tree, center, busy: true, settings };
+}
+
+/** Which symbols a frame shows, and whether the run has its circle. */
+function drawn(orbit: ReturnType<typeof open>) {
+  orbit.wait(16);
+  const symbol = (color: string) => circles.some((c) => c.color === color && c.r < 14 && c.sweep > 0.999);
+  return {
+    subagents: symbol("#ffa257"),
+    tools: symbol("#d9ccff"),
+    workflow: circles.some((c) => c.r < 14 && c.sweep > 0.1 && c.sweep < 0.6),
+    run: circles.some((c) => c.color === "#ffa257" && c.r > 14 && c.sweep > 0.999),
+  };
+}
+
+for (const view of ["overview", "inside", "machines"] as const)
+  test(`${view}: each toggle switches its own kind while it runs`, () => {
+    const orbit = open();
+    for (const bits of [0, 1, 2, 3, 4, 5, 6, 7, 0]) {
+      const summed = { subagents: !!(bits & 1), tools: !!(bits & 2), workflow: !!(bits & 4) };
+      orbit.show(busy(view, summed));
+      // What was there leaves first.
+      for (let i = 0; i < 100; i++) orbit.wait(50);
+      assert.deepEqual(drawn(orbit), { ...summed, run: !summed.workflow }, JSON.stringify(summed));
+    }
+  });
