@@ -72,7 +72,7 @@ const NARROW_RADIUS = 170;
 /** With something over the lower part, the scene flattens to fit what is left. */
 const COVERED_HEIGHT = 400;
 const COVERED_TILT = 0.55;
-/** How quickly the scene glides to a new size, in ms. */
+/** How quickly the picture glides under what covers it, in ms. */
 const GLIDE_MS = 140;
 const COLORS = {
   accent: [127, 220, 255],
@@ -206,7 +206,7 @@ export function createEngine(
   /** The figure's size without anything covering it. */
   let baseScale = 1;
   let figurePx = FIGURE.max;
-  const memory: Memory = { ks: new Map(), angles: new Map() };
+  const memory: Memory = { ks: new Map(), offsets: new Map(), cast: "" };
   /** When each step and each workflow circle was first drawn in this view. */
   const born = new Map<string, number>();
   type Ring = { owner: string; radius: number; steps: { angle: number; r: number; node: Node }[] };
@@ -298,7 +298,7 @@ export function createEngine(
     const settled = center !== shown || scene.bodies.length === 0;
     if (center !== shown) {
       memory.ks.clear();
-      memory.angles.clear();
+      memory.offsets.clear();
       born.clear();
       seeds.clear();
       opening.clear();
@@ -811,7 +811,7 @@ export function createEngine(
       memory,
       extra: (node) => extraOf(node, time),
       outer: (node, own, run) => outerReach(node, own, run, time),
-      ease: 1 - Math.exp(-elapsed / GLIDE_MS),
+      elapsed,
     });
   }
 
