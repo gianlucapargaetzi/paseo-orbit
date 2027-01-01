@@ -283,7 +283,9 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
       seen.add(up);
       up = parentKey(sessions.get(up)!);
     }
-    const parent = sessions.get(parentKey(entry) ?? "");
+    const above = sessions.get(parentKey(entry) ?? "");
+    // A director and its project leads orbit on their own, whatever the labels say.
+    const parent = above?.session.role === "director" && entry.session.role === "project-lead" ? undefined : above;
     // A parent that is gone, or a loop of parents, leaves the session at the top.
     if (parent && !(up && seen.has(up))) {
       parent.node.children.unshift(entry.node);
@@ -371,27 +373,11 @@ export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   return [];
 }
 
-/** A director's leads circle it in the orbit, so it is never the figure: its chat is what a click opens. */
-export const looksInside = (node: Node) => node.children.length > 0 && node.role !== "director";
-
-/** The way to the node the figure stands for; empty for everything, which a view opens on. */
-export function viewPath(tree: readonly Node[], focus: string | null | undefined): Node[] {
-  const path = pathTo(tree, focus ?? null);
-  return path.at(-1)?.role === "director" ? [] : path;
-}
+/** Whether a node has anything to look inside. */
+export const looksInside = (node: Node) => node.children.length > 0;
 
 /** A session at work, which whoever started it waits for. */
 export const atWork = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
-
-/**
- * The line from a session to one circling it: `wait` while that one is at work, else a `tie`
- * from a director to a live project lead, and a `faint` one between any others.
- */
-export function lineBetween(from: Node, to: Node): "wait" | "tie" | "faint" | null {
-  if (atWork(to)) return "wait";
-  if (from.role !== "director") return "faint";
-  return to.role === "project-lead" && to.state !== "inactive" ? "tie" : null;
-}
 
 /** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
 export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): Node[] {

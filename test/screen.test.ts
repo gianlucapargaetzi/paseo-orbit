@@ -72,10 +72,9 @@ function chips(element: any, found = new Map<string, any>()) {
   return found;
 }
 
-test("inside a lead, the director in the path opens its chat and the view stays", () => {
-  const opened: string[] = [];
+test("inside a lead, the path holds the lead and not the director", () => {
   const screen = OrbitScreen({
-    navigation: { openAgent: ({ agentId }: { agentId: string }) => opened.push(agentId), openWorkspace: () => {} },
+    navigation: { openAgent: () => {}, openWorkspace: () => {} },
     host: { id: "a" },
     params: { focus: "a:lead" },
     theme: {},
@@ -85,9 +84,5 @@ test("inside a lead, the director in the path opens its chat and the view stays"
   draw();
   const inside = draw();
   assert.ok(inside.get("lead").active);
-  inside.get("director").onPress();
-  const after = draw();
-  assert.deepEqual(opened, ["director"]);
-  assert.ok(after.get("lead").active, "still inside the lead");
-  assert.ok(!after.get("All").active);
+  assert.ok(!inside.has("director"));
 });
