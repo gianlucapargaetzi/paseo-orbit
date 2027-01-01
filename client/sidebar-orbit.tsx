@@ -49,12 +49,14 @@ function Mini({
     });
   }, []);
 
+  /** How long a merged pull request stays, in milliseconds. */
+  const keep = (Number(settings.keepMerged) || 3) * 60_000;
   const all = useMemo(
-    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates)),
-    [hosts, screenHost],
+    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates, { keep })),
+    [hosts, screenHost, keep],
   );
   const scene = useMemo(() => {
-    const { bodies, center } = sidebarShapes(all, (Number(settings.keepMerged) || 3) * 60_000, Number(settings.hideIdle) * 60_000, Date.now());
+    const { bodies, center } = sidebarShapes(all, keep, Number(settings.hideIdle) * 60_000, Date.now());
     return {
       bodies,
       center,

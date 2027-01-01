@@ -457,12 +457,13 @@ const partingRings = new Map<string, number | null>();
  * holds them all, a merged one takes away those that are finished and were there when it was
  * merged. `fates` is kept by the caller, so that a ring does not go because GitHub does not
  * answer, nor come back once GitHub stops listing its merge. One that was open until now stays
- * for `PARTING_MS`, counted from when the app is `hidden` no longer.
+ * for `PARTING_MS`, counted from when the app is `hidden` no longer. A merge older than `keep`
+ * milliseconds has no diamond left, so its rings are not waited for.
  */
 export function dropMerged(
   nodes: readonly Node[],
   fates: Map<string, Fate>,
-  { now = Date.now(), parting = partingRings, hidden = (globalThis as any).document?.visibilityState === "hidden" } = {},
+  { now = Date.now(), keep = Infinity, parting = partingRings, hidden = (globalThis as any).document?.visibilityState === "hidden" } = {},
 ): Node[] {
   const issues = new Map<number, Node[]>();
   for (const node of nodes) if (node.issue !== undefined) issues.set(node.issue, [...(issues.get(node.issue) ?? []), node]);
@@ -475,14 +476,15 @@ export function dropMerged(
     const open = pulls.some((p) => (p.state === "open" || p.state === "draft") && !merges.has(p.url));
     const until = Math.max(...merged.map((p) => p.doneAt ?? Infinity));
     // Only a merge with a diamond left to burst is waited for.
-    const bursts = attempts.some((node) => node.pulls?.some((p) => p.state === "merged"));
+    const bursts = attempts.some((node) => node.pulls?.some((p) => p.state === "merged" && (p.doneAt === undefined || now - p.doneAt < keep)));
     for (const node of attempts) {
       if (open) {
         fates.set(node.key, "open");
         parting.delete(node.key);
       } else if (merged.length) {
         if (Date.parse(node.info?.createdAt ?? "") > until) continue;
-        if (bursts && fates.get(node.key) === "open") parting.set(node.key, null);
+        if (!bursts) parting.delete(node.key);
+        else if (fates.get(node.key) === "open") parting.set(node.key, null);
         fates.set(node.key, "merged");
       } else if (pulls.some((p) => p.state === "closed") && fates.get(node.key) === "open") fates.delete(node.key);
     }
@@ -490,7 +492,7 @@ export function dropMerged(
   }
   for (const key of [...fates.keys()].slice(0, -FATES)) fates.delete(key);
   return nodes.flatMap((node) => {
-    const children = dropMerged(node.children, fates, { now, parting, hidden });
+    const children = dropMerged(node.children, fates, { now, keep, parting, hidden });
     const finished = node.state === "idle" || node.state === "inactive";
     // What a build started itself is a shape of its own, and stays one.
     if (parting.get(node.key) === null && !hidden) parting.set(node.key, now);

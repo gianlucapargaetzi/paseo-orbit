@@ -75,12 +75,14 @@ function Orbit({
   const nav = useRef(navigation);
   nav.current = navigation;
 
+  /** How long a merged pull request stays, in milliseconds. */
+  const keep = (Number(settings.keepMerged) || 3) * 60_000;
   const all = useMemo(
-    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates)),
-    [hosts, screenHost],
+    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates, { keep })),
+    [hosts, screenHost, keep],
   );
   const fresh = useMemo(
-    () => dropIdle(dropDonePulls(all, (Number(settings.keepMerged) || 3) * 60_000, Date.now()), Number(settings.hideIdle) * 60_000, Date.now()),
+    () => dropIdle(dropDonePulls(all, keep, Date.now()), Number(settings.hideIdle) * 60_000, Date.now()),
     [all, settings.hideIdle, settings.keepMerged],
   );
   const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);

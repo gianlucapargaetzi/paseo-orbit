@@ -39,3 +39,17 @@ test("the time of a ring starts only once the app is in sight", () => {
   assert.equal(there(900_000), true);
   assert.equal(there(900_000 + PARTING_MS), false);
 });
+
+test("a merge past the keep time has no diamond to burst, so its ring goes at once", () => {
+  const fates = new Map<string, Fate>([["h:b", "open"]]);
+  const old = { ...build("merged"), pulls: [{ ...build("merged").pulls![0], doneAt: 1000 }] };
+  assert.equal(dropMerged([old], fates, { now: 61_000, keep: 60_000, parting: new Map() }).length, 0);
+});
+
+test("a ring waiting for the app to be in sight goes at once if the keep time ran out meanwhile", () => {
+  const fates = new Map<string, Fate>([["h:b", "open"]]);
+  const parting = new Map<string, number | null>();
+  const merged = { ...build("merged"), pulls: [{ ...build("merged").pulls![0], doneAt: 1000 }] };
+  assert.equal(dropMerged([merged], fates, { now: 2000, keep: 60_000, parting, hidden: true }).length, 1);
+  assert.equal(dropMerged([merged], fates, { now: 900_000, keep: 60_000, parting, hidden: false }).length, 0);
+});
