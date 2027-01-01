@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { layout } from "../client/layout.ts";
-import { buildTree, findDirector, sceneBodies, workflowSteps, type Session } from "../client/model.ts";
+import { buildTree, workflowSteps, type Session } from "../client/model.ts";
 
 /** `orbit.steps` as the helper writes it: `done` steps and then a running one. */
 const metadata = (done: number) => ({
@@ -35,7 +35,7 @@ test("sessions with the same content are drawn the same way, whichever lead they
   ];
   const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
   // A narrow view: the figure's least size, 200, times the share of it kept free.
-  const out = layout(sceneBodies(tree, findDirector(tree)), { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true });
+  const out = layout(tree, { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true });
   const drawn = (id: string) => ({
     circle: out.runs.some((run) => run.owner === `h:${id}`),
     summarised: out.sums.some((sum) => sum.owner === `h:${id}` && sum.kind === "workflow"),
@@ -50,7 +50,7 @@ test("a workflow of one step is summarised along with the longer ones", () => {
     ...["a", "b", "c", "d", "e", "f"].map((id) => session(id, "lead", null, 3)),
   ];
   const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
-  const out = layout(sceneBodies(tree, findDirector(tree)), { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true });
+  const out = layout(tree, { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true });
   const summarised = (id: string) => out.sums.some((sum) => sum.owner === `h:${id}` && sum.kind === "workflow");
   assert.equal(summarised("a"), true);
   assert.equal(summarised("first-step"), true);
