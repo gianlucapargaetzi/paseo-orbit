@@ -42,6 +42,14 @@ const SECTIONS: { title: string; rows: [Switch, string, string?][] }[] = [
     ],
   },
   {
+    title: "Summarise",
+    rows: [
+      ["summariseSubagents", "Subagents", "One small ring with a dot each, instead of a shape for each. Also for background tasks."],
+      ["summariseTools", "Tool usage", "One small ring with a dot each, instead of a satellite for each."],
+      ["summariseWorkflow", "Workflow subagents", "One small ring with an arc for each step, instead of a circle of diamonds."],
+    ],
+  },
+  {
     title: "Shown on hover",
     rows: [
       ["hoverModel", "Model"],

@@ -14,6 +14,15 @@ export const LINK_LABEL = "orbit.parent-agent-id";
 export const LINK_HOST_LABEL = "orbit.parent-server-id";
 /** Set on an agent to place it in the company: director, project-lead, issue-lead, engineer. */
 export const ROLE_LABEL = "orbit.role";
+
+/** Where a session hangs in the tree and what it is there, read from its labels. */
+export function readLabels(labels: Record<string, string> | null | undefined): Pick<Session, "parentId" | "parentHost" | "role"> {
+  return {
+    parentId: labels?.[PARENT_LABEL] ?? labels?.[LINK_LABEL] ?? null,
+    parentHost: labels?.[PARENT_HOST_LABEL] ?? labels?.[LINK_HOST_LABEL] ?? null,
+    role: labels?.[ROLE_LABEL] ?? null,
+  };
+}
 /** Roles whose title is always written over their session, with or without sessions under it. */
 const ROLE_TITLE: Record<string, string> = { director: "director", "project-lead": "project lead" };
 
@@ -86,6 +95,8 @@ export type HostData = {
   sessions: Session[];
   /** Only the screen's own host asks for them. */
   pulls?: RepoPull[];
+  /** The latest merged and closed ones, further back than `pulls` and never drawn. */
+  ended?: RepoPull[];
 };
 
 export type Target = { serverId: string; agentId?: string; workspaceId?: string };
@@ -93,6 +104,10 @@ export type Node = {
   key: string;
   info?: Info;
   pulls?: Pull[];
+  /** Merged and closed pull requests of its own that are not drawn any more. */
+  past?: Pull[];
+  /** A build whose pull request is open: it stays however quiet it is. */
+  held?: boolean;
   created?: string[];
   /** A session with a workflow run that has not ended. */
   building?: boolean;
@@ -103,6 +118,8 @@ export type Node = {
   kind: "workspace" | "session" | "subagent" | "task" | "pull";
   state: State;
   role: string | null;
+  /** Set on a build its project lead started: it is that lead's ring of this issue, not a shape. */
+  issue?: number;
   /** The Paseo project it belongs to. */
   project?: string;
   /** A subagent that is a step of a workflow. */
@@ -268,8 +285,12 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
     }
     const parent = sessions.get(parentKey(entry) ?? "");
     // A parent that is gone, or a loop of parents, leaves the session at the top.
-    if (parent && !(up && seen.has(up))) parent.node.children.unshift(entry.node);
-    else roots.push(entry);
+    if (parent && !(up && seen.has(up))) {
+      parent.node.children.unshift(entry.node);
+      // Builds are started by their lead under this title.
+      const issue = parent.session.role === "project-lead" && /^Build #(\d+)\b/.exec(entry.session.title ?? "");
+      if (issue) entry.node.issue = Number(issue[1]);
+    } else roots.push(entry);
   }
 
   // Whoever started a session that is still at work is waiting for it, not idle. Bottom up,
@@ -327,12 +348,17 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   const checkouts = new Map<string, Checkout>();
   for (const host of hosts)
     for (const w of host.workspaces) if (w.checkout) checkouts.set(keyOf(host.serverId, w.id), w.checkout);
-  return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost);
+  return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost, hosts.flatMap((h) => h.ended ?? []));
 }
 
 /** Whether workflow steps hang under a node, at any depth. */
 export function hasSteps(node: Node): boolean {
   return node.children.some((child) => child.step || hasSteps(child));
+}
+
+/** Whether issue builds hang under a node, at any depth. */
+export function hasBuilds(node: Node): boolean {
+  return node.children.some((child) => child.issue !== undefined || hasBuilds(child));
 }
 
 /** The way from the top to a node, the node last; empty when it is not there. */
@@ -345,35 +371,26 @@ export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   return [];
 }
 
-export function findDirector(nodes: readonly Node[]): Node | null {
-  for (const node of nodes) {
-    if (node.role === "director") return node;
-    const below = findDirector(node.children);
-    if (below) return below;
-  }
-  return null;
+/** A director's leads circle it in the orbit, so it is never the figure: its chat is what a click opens. */
+export const looksInside = (node: Node) => node.children.length > 0 && node.role !== "director";
+
+/** The way to the node the figure stands for; empty for everything, which a view opens on. */
+export function viewPath(tree: readonly Node[], focus: string | null | undefined): Node[] {
+  const path = pathTo(tree, focus ?? null);
+  return path.at(-1)?.role === "director" ? [] : path;
 }
 
-/** The nodes outside the way to `key`: its siblings and everything beside its ancestors. */
-function beside(nodes: readonly Node[], key: string): Node[] {
-  return nodes.flatMap((node) => {
-    if (node.key === key) return [];
-    return pathTo(node.children, key).length ? beside(node.children, key) : [node];
-  });
-}
+/** A session at work, which whoever started it waits for. */
+export const atWork = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
 /**
- * What circles the figure. A director never hides the other sessions: they stay beside it,
- * and its own children, the leads among them, orbit it too.
+ * The line from a session to one circling it: `wait` while that one is at work, else a `tie`
+ * from a director to a live project lead, and a `faint` one between any others.
  */
-export function sceneBodies(tree: readonly Node[], center: Node | null): Node[] {
-  if (!center) return [...tree];
-  return center.role === "director" ? [...center.children, ...beside(tree, center.key)] : center.children;
-}
-
-/** Whether a line joins the figure, a director, to this lead: a live project lead under it. */
-export function hasLeadLine(center: Node | null, node: Node): boolean {
-  return center?.role === "director" && node.role === "project-lead" && node.state !== "inactive" && center.children.some((c) => c.key === node.key);
+export function lineBetween(from: Node, to: Node): "wait" | "tie" | "faint" | null {
+  if (atWork(to)) return "wait";
+  if (from.role !== "director") return "faint";
+  return to.role === "project-lead" && to.state !== "inactive" ? "tie" : null;
 }
 
 /** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
@@ -382,6 +399,47 @@ export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): 
     const kept = node.pulls?.filter((pull) => pull.doneAt === undefined || now - pull.doneAt < ms);
     if (node.kind === "pull" && !kept?.length) return [];
     return [{ ...node, pulls: kept?.length ? kept : undefined, children: dropDonePulls(node.children, ms, now) }];
+  });
+}
+
+/** What the pull request of a build was last seen as. */
+export type Fate = "open" | "merged";
+/** How many builds are remembered. */
+const FATES = 200;
+
+/**
+ * The lifetime of the rings. The builds of an issue share one: an open pull request of theirs
+ * holds them all, a merged one takes away those that are finished and were there when it was
+ * merged. `fates` is kept by the caller, so that a ring does not go because GitHub does not
+ * answer, nor come back once GitHub stops listing its merge.
+ */
+export function dropMerged(nodes: readonly Node[], fates: Map<string, Fate>): Node[] {
+  const issues = new Map<number, Node[]>();
+  for (const node of nodes) if (node.issue !== undefined) issues.set(node.issue, [...(issues.get(node.issue) ?? []), node]);
+  const held = new Set<Node>();
+  for (const attempts of issues.values()) {
+    const pulls = attempts.flatMap((node) => [...(node.pulls ?? []), ...(node.past ?? [])]);
+    const merged = pulls.filter((p) => p.state === "merged");
+    const merges = new Set(merged.map((p) => p.url));
+    // An answer older than the merge may still call it open.
+    const open = pulls.some((p) => (p.state === "open" || p.state === "draft") && !merges.has(p.url));
+    const until = Math.max(...merged.map((p) => p.doneAt ?? Infinity));
+    for (const node of attempts) {
+      if (open) fates.set(node.key, "open");
+      else if (merged.length) {
+        if (!(Date.parse(node.info?.createdAt ?? "") > until)) fates.set(node.key, "merged");
+      } else if (pulls.some((p) => p.state === "closed") && fates.get(node.key) === "open") fates.delete(node.key);
+    }
+    if (attempts.some((node) => fates.get(node.key) === "open")) attempts.forEach((node) => held.add(node));
+  }
+  for (const key of [...fates.keys()].slice(0, -FATES)) fates.delete(key);
+  return nodes.flatMap((node) => {
+    const children = dropMerged(node.children, fates);
+    const finished = node.state === "idle" || node.state === "inactive";
+    // What a build started itself is a shape of its own, and stays one.
+    if (node.issue !== undefined && finished && fates.get(node.key) === "merged")
+      return children.filter((child) => child.kind === "session");
+    return [{ ...node, held: held.has(node) || undefined, children }];
   });
 }
 
@@ -421,6 +479,7 @@ export function onlyActive(nodes: readonly Node[], subagents = false): Node[] {
         node.going ||
         node.unread ||
         node.pulls ||
+        node.held ||
         node.children.some((child) => !kept(child)),
     );
 }
@@ -439,7 +498,7 @@ export function dropIdle(nodes: readonly Node[], ms: number, now: number): Node[
   return nodes.flatMap((node) => {
     if (node.kind !== "session" && node.kind !== "workspace") return [node];
     const children = dropIdle(node.children, ms, now);
-    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pulls;
+    const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pulls && !node.held;
     // A workspace says nothing about its age, so an idle one without sessions goes at once.
     const old = node.kind === "workspace" || now - lastActive(node) >= ms;
     if (resting && old && !children.some((c) => c.kind === "session" || c.state === "working")) return [];
@@ -467,4 +526,44 @@ export function needingYou(nodes: readonly Node[]): Node[] {
       : []),
     ...needingYou(node.children),
   ]);
+}
+
+/**
+ * What the sidebar draws: what is active now, and whoever needs the user but was left out of it.
+ * `all` is the whole tree; `keepMerged` and `hideIdle` are in milliseconds.
+ */
+export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle: number, now: number) {
+  const tree = dropIdle(onlyActive(dropDonePulls(all, keepMerged, now), true), hideIdle, now);
+  return { bodies: withNeedingYou(tree, all), center: null };
+}
+
+/** `tree`, and whoever needs the user but was left out of it. */
+export function withNeedingYou(tree: readonly Node[], all: readonly Node[]): Node[] {
+  const seen = new Set<string>();
+  // Sessions and build rings are drawn at any depth, so all under a body counts as there.
+  const see = (node: Node) => {
+    seen.add(node.key);
+    node.children.forEach(see);
+  };
+  tree.forEach(see);
+  // An extra shape draws all under it too, so it leaves out the rings drawn already. What
+  // such a build started is a shape of its own, and stays.
+  const once = (node: Node): Node => ({
+    ...node,
+    children: node.children.flatMap((child) => {
+      if (child.issue === undefined) return [once(child)];
+      if (seen.has(child.key)) return child.children.filter((c) => c.kind === "session").map(once);
+      seen.add(child.key);
+      return [once(child)];
+    }),
+  });
+  const bodies = [...tree];
+  // One after the other: each may bring along the ring of one that follows.
+  for (const node of needingYou(all)) {
+    if (seen.has(node.key)) continue;
+    const shape = once(node);
+    bodies.push(shape);
+    see(shape);
+  }
+  return bodies;
 }

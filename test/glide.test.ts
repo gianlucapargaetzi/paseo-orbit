@@ -8,7 +8,7 @@ const FRAME = 16;
 
 /** Where `key` is frame by frame as the scene goes from one set of bodies to the next; time stands still, so only rearranging moves it. */
 function track(key: string, ...stages: [bodies: any[], frames: number][]) {
-  const memory: Memory = { ks: new Map(), offsets: new Map(), levels: new Map(), cast: "" };
+  const memory: Memory = { offsets: new Map(), cast: "" };
   return stages.flatMap(([bodies, frames]) =>
     Array.from({ length: frames }, () => layout(bodies, { ...input, memory, elapsed: FRAME }).spots.get(key)!),
   );

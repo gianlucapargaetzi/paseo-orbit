@@ -25,6 +25,8 @@ export const pullsRpc = defineRpc({
   input: z.object({ directories: z.array(z.string()) }),
   output: z.object({
     pulls: z.array(pull),
+    /** The latest merged and closed ones, however old: no titles or checks. */
+    ended: z.array(pull),
     /** What is checked out in a directory that is itself a repository. */
     checkouts: z.record(z.string(), z.object({ repo: z.string(), branch: z.string() })),
   }),

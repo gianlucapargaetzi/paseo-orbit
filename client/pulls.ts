@@ -11,13 +11,15 @@ const nameOf = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
  * order: the session that opened it; the workspace with its branch checked out, or the
  * `wip/` branch of the same issue; the session or workspace named
  * after it (`PR #12: …`) or after the issue its branch names (`Build #31`, `#31 …`).
- * `checkouts` is keyed by the workspace's node key.
+ * `checkouts` is keyed by the workspace's node key. What is `ended` and no longer among `pulls`
+ * is only noted on its shape, as `past`.
  */
 export function attachPulls(
   tree: readonly Node[],
   pulls: readonly RepoPull[],
   checkouts: ReadonlyMap<string, Checkout>,
   screenHost: string,
+  ended: readonly RepoPull[] = [],
 ): Node[] {
   const nodes: Node[] = [];
   const walk = (node: Node) => {
@@ -28,7 +30,7 @@ export function attachPulls(
   const own: Node[] = [];
   // A workspace's sessions run for it.
   const busy = (node: Node) => node.building || (node.kind === "workspace" && node.children.some((c) => c.building));
-  for (const pull of pulls) {
+  const holder = (pull: RepoPull) => {
     const project = nameOf(pull.repo);
     const issue = /(?:^|\/)(\d+)-/.exec(pull.branch)?.[1];
     const named = new RegExp(`^(PR #${pull.number}\\b${issue ? `|(Build )?#${issue}\\b` : ""})`);
@@ -40,7 +42,7 @@ export function attachPulls(
         const at = checkouts.get(node.place ?? node.key);
         return at?.repo === pull.repo && [pull.branch, wip].includes(at.branch) && !["main", "master"].includes(at.branch);
       },
-      (node) => node.project === project && named.test(node.name),
+      (node) => node.project === project && (named.test(node.name) || String(node.issue) === issue),
     ];
     let found: Node | undefined;
     for (const rule of rules) found ??= nodes.find(rule);
@@ -48,7 +50,15 @@ export function attachPulls(
     const shown = nodes.some((node) => busy(node) && rules.some((rule) => rule(node))) ? { ...pull, building: true } : pull;
     // A workspace with one session is drawn as that session.
     const sessions = found?.kind === "workspace" ? found.children.filter((c) => c.kind === "session") : [];
-    const target = sessions.length === 1 ? sessions[0]! : found;
+    return { project, shown, target: sessions.length === 1 ? sessions[0]! : found };
+  };
+  const listed = new Set(pulls.map((pull) => pull.url));
+  for (const pull of ended) {
+    const target = listed.has(pull.url) ? undefined : holder(pull).target;
+    if (target) target.past = [...(target.past ?? []), pull];
+  }
+  for (const pull of pulls) {
+    const { project, shown, target } = holder(pull);
     if (target) target.pulls = [...(target.pulls ?? []), shown];
     else
       own.push({

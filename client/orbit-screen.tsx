@@ -10,14 +10,15 @@ import {
   countStates,
   dropFinished,
   dropDonePulls, dropIdle,
-  findDirector,
+  dropMerged,
   type Node,
   onlyActive,
   pathTo,
-  sceneBodies,
   seenWorking,
   type Target,
+  viewPath,
 } from "./model";
+import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
 import { useHostData } from "./useHostData";
 import { starsToday } from "./day";
@@ -64,7 +65,7 @@ function Orbit({
 }) {
   const { hosts, unreachable } = useHostData(screenHost);
   const settings = useOrbitSettings();
-  /** undefined until the user picks: a director, if there is one, else everything. */
+  /** undefined until the user picks: everything. */
   const [focus, setFocus] = useState<string | null | undefined>(undefined);
   const [showInactive, setShowInactive] = useState(true);
   const view = useRef<View>(null);
@@ -75,7 +76,7 @@ function Orbit({
   nav.current = navigation;
 
   const all = useMemo(
-    () => dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()),
+    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates)),
     [hosts, screenHost],
   );
   const fresh = useMemo(
@@ -83,12 +84,12 @@ function Orbit({
     [all, settings.hideIdle, settings.keepMerged],
   );
   const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);
-  const path = pathTo(tree, focus === undefined ? (findDirector(tree)?.key ?? null) : focus);
+  const path = viewPath(tree, focus);
   const center = path[path.length - 1] ?? null;
   // Today's constellation, counted from the whole tree like in the sidebar.
   const stars = useMemo(() => starsToday(buildTree(hosts, screenHost)), [hosts, screenHost]);
   const scene = useMemo(() => {
-    const bodies = sceneBodies(tree, center);
+    const bodies = center ? center.children : tree;
     return {
       bodies,
       center,
@@ -178,7 +179,8 @@ function Orbit({
             key={node.key}
             title={node.name}
             active={node === center}
-            onPress={() => setFocus(node.key)}
+            // A director is never looked inside, so its entry opens it.
+            onPress={() => (node.role === "director" ? open(node) : setFocus(node.key))}
           />
         ))}
         {center ? <Chip title="Open ↗" onPress={() => open(center)} /> : null}

@@ -1,3 +1,5 @@
 node_modules/
 # local design mock-ups
 demo/
+# local working files
+.documents/

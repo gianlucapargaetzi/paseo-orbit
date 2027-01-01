@@ -5,7 +5,7 @@ import { subagentsRpc } from "../shared/subagents";
 import { createdBy } from "../shared/created";
 import { remember } from "./opened";
 import { serviceOf, servicesInUse, type ToolCall } from "./tools";
-import { type HostData, workflowSteps, PARENT_HOST_LABEL, PARENT_LABEL, LINK_HOST_LABEL, LINK_LABEL, ROLE_LABEL, type Session } from "./model";
+import { type HostData, workflowSteps, readLabels, type Session } from "./model";
 
 const POLL_MS = 2500;
 
@@ -137,9 +137,7 @@ export function useHostData(screenHost: string): HostsState {
           title: a.title ?? null,
           status: a.status,
           waiting: a.attentionReason === "permission" || (a.pendingPermissions?.length ?? 0) > 0,
-          parentId: a.labels?.[PARENT_LABEL] ?? a.labels?.[LINK_LABEL] ?? null,
-          parentHost: a.labels?.[PARENT_HOST_LABEL] ?? a.labels?.[LINK_HOST_LABEL] ?? null,
-          role: a.labels?.[ROLE_LABEL] ?? null,
+          ...readLabels(a.labels),
           tasks,
           // What it ran, what its subagents ran, and what the helper read from its workflows.
           created: remember(key, [
@@ -181,6 +179,7 @@ export function useHostData(screenHost: string): HostsState {
         label,
         sessions,
         pulls: found?.pulls,
+        ended: found?.ended,
         workspaces: open
           .map((w) => ({
             checkout: found?.checkouts[w.workspaceDirectory],

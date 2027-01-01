@@ -10,7 +10,7 @@ const run = promisify(execFile);
 /** How old a repository's list may get before it is asked again. */
 const FRESH_MS = 30_000;
 
-type List = { at: number; value: RepoPull[]; asking?: Promise<void> };
+type List = { at: number; value: RepoPull[]; ended: RepoPull[]; asking?: Promise<void> };
 const lists = new Map<string, List>();
 
 const git = (directory: string, ...args: string[]) =>
@@ -66,12 +66,15 @@ export const latest = (open: any[], closed: any[]) => [...new Map([...open, ...c
 
 async function ask(repo: string, list: List) {
   const fields = "number,title,state,isDraft,url,headRefName,mergedAt,closedAt,statusCheckRollup";
-  const gh = (...more: string[]) =>
-    run("gh", ["pr", "list", "-R", repo, "--json", fields, ...more], { timeout: 30_000, maxBuffer: 8 << 20 }).then(
+  const gh = (json: string, ...more: string[]) =>
+    run("gh", ["pr", "list", "-R", repo, "--json", json, ...more], { timeout: 30_000, maxBuffer: 8 << 20 }).then(
       ({ stdout }) => JSON.parse(stdout) as any[],
     );
   try {
-    const all = latest(await gh("--state", "open", "--limit", "30"), await gh("--state", "closed", "--limit", "15"));
+    const all = latest(await gh(fields, "--state", "open", "--limit", "30"), await gh(fields, "--state", "closed", "--limit", "15"));
+    // One request, without the checks: enough to know what became of a build's pull request.
+    const ended = await gh("number,state,url,headRefName,mergedAt,closedAt", "--state", "closed", "--limit", "100");
+    list.ended = ended.map((raw) => toPull(repo, { ...raw, title: "" }));
     const since = Date.now() - 24 * 3_600_000;
     list.value = all.filter((raw) => current(raw, since)).map((raw) => toPull(repo, raw));
   } catch (error) {
@@ -94,12 +97,12 @@ export async function listPulls({ directories }: { directories: string[] }) {
   const pulls = await Promise.all(
     [...repos].map(async (repo) => {
       let list = lists.get(repo);
-      if (!list) lists.set(repo, (list = { at: 0, value: [] }));
+      if (!list) lists.set(repo, (list = { at: 0, value: [], ended: [] }));
       if (Date.now() - list.at > FRESH_MS) list.asking ??= ask(repo, list).finally(() => (list!.asking = undefined));
       // Only the first answer is waited for; later ones arrive with a following request.
       if (!list.at) await list.asking;
-      return list.value;
+      return list;
     }),
   );
-  return { pulls: pulls.flat(), checkouts };
+  return { pulls: pulls.flatMap((list) => list.value), ended: pulls.flatMap((list) => list.ended), checkouts };
 }
