@@ -2,7 +2,7 @@ import { serviceOf } from "../client/tools.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { details } from "../client/hover.ts";
-import { layout, shownMoons } from "../client/layout.ts";
+import { shownMoons } from "../client/layout.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
 import { buildTree, dropFinished, type HostData, dropIdle, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, withNeedingYou } from "../client/model.ts";
 
@@ -292,9 +292,6 @@ test("the director and its project leads orbit the centre independently", () => 
   const tree = company();
   assert.deepEqual(tree.map((n) => n.name).sort(), ["Director", "L1", "L2", "O1", "O2"]);
   assert.deepEqual(named(tree, "Director").children, []);
-  // Lines are drawn along the layout's links only.
-  const out = layout(tree, { width: 760, height: 600, robot: 60, textSize: 10, textWidth: (text) => text.length * 8, now: 0 });
-  assert.deepEqual(out.links, []);
 });
 
 test("a director that works for nobody's lead does not wait for them", () => {

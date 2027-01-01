@@ -37,8 +37,7 @@ const GLIDE_MS = 200;
 export type Placed = { key: string; node: Node; x: number; y: number; r: number; depth: number };
 export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; steps: (Placed & { angle: number })[] };
 export type Title = { key: string; node: Node; text: string; x: number; y: number; radius: number };
-export type Link = { from: Placed; to: Placed };
-export type Layout = { spots: Map<string, Placed>; runs: Run[]; builds: BuildRing[]; titles: Title[]; links: Link[]; sums: Sum[]; sizes: Map<string, Size> };
+export type Layout = { spots: Map<string, Placed>; runs: Run[]; builds: BuildRing[]; titles: Title[]; sums: Sum[]; sizes: Map<string, Size> };
 /** A lead's build of one issue: its newest session, and the workflow agents of every attempt. */
 export type Build = { issue: number; node: Node; agents: Node[]; attempts: Node[]; members: Node[] };
 /** What rides on a build's ring beside its agents: in full a place each, else symbols. */
@@ -377,7 +376,7 @@ function fit(bodies: readonly Node[], input: Input) {
 }
 
 export function layout(bodies: readonly Node[], input: Input): Layout {
-  const out: Layout = { spots: new Map(), runs: [], builds: [], titles: [], links: [], sums: [], sizes: new Map() };
+  const out: Layout = { spots: new Map(), runs: [], builds: [], titles: [], sums: [], sizes: new Map() };
   if (!bodies.length) return out;
   const target = fit(bodies, input);
   const { now, elapsed } = input;
@@ -469,8 +468,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     if (shape.title) out.titles.push({ key: shape.node.key, node: shape.node, ...shape.title, x, y });
     shape.kids.forEach((kid, i) => {
       const a = shape.shift ? along : now / 9000 + (i / shape.kids.length) * TAU + base;
-      const child = put(kid, { x, y }, Math.cos(a) * shape.orbit, Math.sin(a) * shape.orbit, a, base, k);
-      if (spot && child) out.links.push({ from: spot, to: child });
+      put(kid, { x, y }, Math.cos(a) * shape.orbit, Math.sin(a) * shape.orbit, a, base, k);
     });
     return spot;
   };
