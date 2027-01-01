@@ -12,7 +12,7 @@ import { details } from "./hover";
 import { createPost, tethered, type Mail } from "./mail";
 import { drawMail } from "./mail.web";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
-import { atWork, hasSteps, hasBuilds, looksInside, type Node, type Pull, type State } from "./model";
+import { atWork, hasSteps, hasBuilds, looksInside, ungroup, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -317,6 +317,9 @@ export function createEngine(
   /** Changes whenever a session does something. */
   const activity = (node: Node) => `${node.info?.updatedAt} ${node.info?.contextUsed} ${node.info?.cost}`;
 
+  /** The workspace of each session taken out of its group. */
+  let groups = new Map<string, string>();
+
   /** Pull requests with no session: they are no bodies of the orbit. */
   let loose: Node[] = [];
 
@@ -331,9 +334,13 @@ export function createEngine(
     if (inside && settings.summariseWorkflow) for (const child of inside.children) if (child.step) summed.add(child.key);
     // Builds of the session looked inside are rings; what they started themselves are bodies.
     const ringed = new Set(inside?.children.filter((c) => c.issue !== undefined).map((c) => c.key));
-    const bodies = given.bodies
+    let bodies = given.bodies
       .flatMap((b) => (ringed.has(b.key) ? b.children.filter((c) => c.kind === "session") : [b]))
       .filter((b) => b.kind !== "pull" && !summed.has(b.key));
+    // Grouped by machine there is no layout, and a workspace would be a body its sessions circle.
+    groups = new Map();
+    if (settings.perMachine && !inside && new Set(bodies.map((b) => b.machine ?? "")).size > 1)
+      bodies = ungroup(bodies, groups);
     raw = bodies;
     // By what the last frame drew, so that a question that arrives is never red first.
     calm = tetheredNow(given.mail);
@@ -395,11 +402,10 @@ export function createEngine(
   /** The sidebar draws no tethers. */
   const tetheredNow = (mail: Mail[] = []) => (small ? new Set<string>() : tethered(mail, new Set(targets.map((t) => t.node.key))));
 
-  /** A lead's question shows as its tether, not as red light: on the director, and on a workspace red only for it. */
+  /** A lead's question shows as its tether, not as red light on the director. */
   function hush(node: Node): Node {
     const children = node.children.map(hush);
-    const on = node.hushes ? node.hushes.every((key) => calm.has(key)) : calm.has(node.key);
-    return { ...node, children, ...(on && node.hushed ? { state: node.hushed } : {}) };
+    return { ...node, children, ...(calm.has(node.key) && node.hushed ? { state: node.hushed } : {}) };
   }
 
   /** Follows what the last frame drew: a lead or director that appears or leaves changes who is calm. */
@@ -643,7 +649,8 @@ export function createEngine(
       const at = seat(i);
       const members = crew
         .filter((cm) => (byKey.get(cm.id)?.machine ?? "") === name)
-        .sort((a, b) => a.id.localeCompare(b.id));
+        // The sessions of a workspace next to each other.
+        .sort((a, b) => (groups.get(a.id) ?? a.id).localeCompare(groups.get(b.id) ?? b.id) || a.id.localeCompare(b.id));
       members.forEach((cm, k) => {
         const angle = now / 6000 + (k / members.length) * Math.PI * 2;
         cm.x = at.x + Math.cos(angle) * at.rx;

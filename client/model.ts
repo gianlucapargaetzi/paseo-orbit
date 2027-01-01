@@ -1,6 +1,8 @@
 // The tree the orbit shows, built from what each Paseo host reports. No React, no DOM.
 //
-//   all -> workspace (or its only session) -> child sessions (any host) and subagents
+//   all -> director
+//       -> project lead -> the sessions of its project, builds, child sessions and subagents
+//       -> workspace group (or its only session) -> child sessions (any host) and subagents
 //
 // Whatever node is in focus is the figure in the middle; its children orbit it.
 
@@ -147,8 +149,6 @@ export type Node = {
   mail?: Mail;
   /** Its state without the open questions of its leads, which a view that draws them can show instead. */
   hushed?: State;
-  /** A workspace's: the directors whose `hushed` its own depends on. */
-  hushes?: string[];
   /** External services it is calling right now, by name. */
   tools?: string[];
   /** The sessions it started that are still at work, by name. */
@@ -294,6 +294,8 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   const parentKey = ({ session, host }: { session: Session; host: HostData }) =>
     session.parentId ? keyOf(session.parentHost ?? host.serverId, session.parentId) : null;
   const roots: { session: Session; host: HostData; node: Node }[] = [];
+  /** What a director started: it waits for them, but none of them hangs under it. */
+  const startedBy = new Map<Node, Node[]>();
   for (const entry of sessions.values()) {
     const seen = new Set([entry.node.key]);
     let up = parentKey(entry);
@@ -302,10 +304,14 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
       up = parentKey(sessions.get(up)!);
     }
     const above = sessions.get(parentKey(entry) ?? "");
-    // A director and its project leads orbit on their own, whatever the labels say.
-    const parent = above?.session.role === "director" && entry.session.role === "project-lead" ? undefined : above;
+    const looped = !!up && seen.has(up);
+    // Nothing circles a director, whatever the labels say. Its project leads are on their own.
+    const directed = above?.session.role === "director";
+    if (directed && !looped && entry.session.role !== "project-lead")
+      startedBy.set(above.node, [...(startedBy.get(above.node) ?? []), entry.node]);
+    const parent = directed ? undefined : above;
     // A parent that is gone, or a loop of parents, leaves the session at the top.
-    if (parent && !(up && seen.has(up))) {
+    if (parent && !looped) {
       parent.node.children.unshift(entry.node);
       // Builds are started by their lead under this title.
       const issue = parent.session.role === "project-lead" && /^Build #(\d+)\b/.exec(entry.session.title ?? "");
@@ -316,7 +322,7 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   // Whoever started a session that is still at work is waiting for it, not idle. Bottom up,
   // so a wait carries through the levels.
   const settle = (node: Node) => {
-    const started = node.children.filter((c) => c.kind === "session");
+    const started = [...node.children.filter((c) => c.kind === "session"), ...(startedBy.get(node) ?? [])];
     started.forEach(settle);
     const live = started.filter((c) => c.state === "working" || c.state === "waiting");
     if (!live.length) return;
@@ -328,29 +334,45 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   };
   for (const r of roots) settle(r.node);
 
+  const checkouts = new Map<string, Checkout>();
+  for (const host of hosts)
+    for (const w of host.workspaces) if (w.checkout) checkouts.set(keyOf(host.serverId, w.id), w.checkout);
+
+  // After the waiting is settled: a lead did not start these, so it does not wait for them.
+  const adopted = adopt(roots, projects);
+  for (const [node, { lead, workspace }] of adopted) {
+    lead.children.push(node);
+    // Its workspace may not be a node any more, so a pull request of its branch finds it here.
+    const checkout = checkouts.get(workspace);
+    if (checkout && !node.place) checkouts.set(node.key, checkout);
+  }
+  const free = roots.filter((r) => !adopted.has(r.node));
+  /** A director and a project lead stand on their own, never in their workspace's group. */
+  const alone = (r: { session: Session }) => r.session.role === "director" || r.session.role === "project-lead";
+
   const top: Node[] = [];
   for (const host of hosts) {
     for (const w of host.workspaces) {
-      const inside = roots.filter((r) => r.host === host && r.session.workspaceId === w.id);
+      const here = free.filter((r) => r.host === host && r.session.workspaceId === w.id);
+      top.push(...here.filter(alone).map((r) => r.node));
+      const inside = here.filter((r) => !alone(r));
       if (inside.length === 1 && tabs.get(keyOf(host.serverId, w.id)) === 1) {
         top.push(inside[0]!.node);
         continue;
       }
-      // Its sessions all work for a parent elsewhere, so they are shown there.
+      // Its sessions are all shown elsewhere.
       if (!inside.length && tabs.has(keyOf(host.serverId, w.id))) continue;
       const children = inside.map((r) => r.node);
       const state = mostUrgent(
         children.map((c) => c.state),
         workspaceState(w.status),
       );
-      const calm = mostUrgent(children.map((c) => c.hushed ?? c.state), state);
       top.push({
         key: keyOf(host.serverId, w.id),
         name: w.name,
         kind: "workspace",
         project: w.project,
         state,
-        ...(calm === state ? {} : { hushed: calm, hushes: children.filter((c) => c.hushed).map((c) => c.key) }),
         role: null,
         unread: children.some((c) => c.unread),
         machine: host.label,
@@ -364,14 +386,41 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   const listed = new Set(
     hosts.flatMap((h) => h.workspaces.map((w) => keyOf(h.serverId, w.id))),
   );
-  for (const r of roots) {
+  for (const r of free) {
     const id = r.session.workspaceId;
     if (!id || !listed.has(keyOf(r.host.serverId, id))) top.push(r.node);
   }
-  const checkouts = new Map<string, Checkout>();
-  for (const host of hosts)
-    for (const w of host.workspaces) if (w.checkout) checkouts.set(keyOf(host.serverId, w.id), w.checkout);
   return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost, hosts.flatMap((h) => h.ended ?? []));
+}
+
+/**
+ * The sessions nobody started, by the lead of their project. A lead looks after the project its
+ * scope names, which need not be the one it sits in, else after that of its workspace.
+ */
+function adopt(roots: readonly { session: Session; host: HostData; node: Node }[], projects: Map<string, string>) {
+  const names = new Map([...projects.values()].map((name) => [name.toLowerCase(), name]));
+  const started = (node: Node) => Date.parse(node.info?.createdAt ?? "") || 0;
+  const leads = roots
+    .filter((r) => r.session.role === "project-lead")
+    // A running one before a closed one, then the newest.
+    .sort((a, b) => Number(a.node.state === "inactive") - Number(b.node.state === "inactive") || started(b.node) - started(a.node))
+    .map(({ session, host, node }) => ({
+      host,
+      node,
+      project:
+        names.get(session.scope?.split("/").pop()!.toLowerCase() ?? "") ??
+        projects.get(keyOf(host.serverId, session.workspaceId ?? "")),
+    }));
+  const adopted = new Map<Node, { lead: Node; workspace: string }>();
+  for (const { session, host, node } of roots) {
+    if (session.role === "director" || session.role === "project-lead" || !session.workspaceId) continue;
+    const workspace = keyOf(host.serverId, session.workspaceId);
+    const project = projects.get(workspace);
+    const theirs = project ? leads.filter((lead) => lead.project === project) : [];
+    const lead = theirs.find((l) => l.host === host) ?? theirs[0];
+    if (lead) adopted.set(node, { lead: lead.node, workspace });
+  }
+  return adopted;
 }
 
 /** Gives every director its mail with the project leads. */
@@ -405,6 +454,20 @@ function deliver(all: { session: Session; host: HostData; node: Node }[], projec
     if (session.waiting && questions.length && named.every(Boolean) && pending.every((r) => r.kind === "question"))
       node.hushed = sessionState({ ...session, waiting: false });
   }
+}
+
+/**
+ * The sessions of each workspace group as bodies of their own, for a view that cannot keep them
+ * together round an empty point. The group's pull requests go to its first session.
+ */
+export function ungroup(nodes: readonly Node[], groups: Map<string, string>): Node[] {
+  return nodes.flatMap((node) => {
+    if (node.kind !== "workspace" || !node.children.length) return [node];
+    for (const child of node.children) groups.set(child.key, node.key);
+    const [first, ...rest] = node.children;
+    const pulls = [...(first!.pulls ?? []), ...(node.pulls ?? [])];
+    return [{ ...first!, ...(pulls.length ? { pulls } : {}) }, ...rest];
+  });
 }
 
 /** Whether workflow steps hang under a node, at any depth. */

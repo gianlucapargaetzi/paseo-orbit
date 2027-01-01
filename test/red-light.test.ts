@@ -149,7 +149,6 @@ test("a question that arrives while the view is open never turns anything red", 
 });
 
 for (const [title, setup] of [
-  ["inside the workspace that holds the director", { place: "shared", inside: "h:home" }],
   ["inside the director's parent", { place: "child", inside: "h:other" }],
   ["with the asking lead not drawn", { hidden: ["orbit"] }],
   ["in its workspace, with the asking lead not drawn", { place: "shared", hidden: ["orbit"] }],

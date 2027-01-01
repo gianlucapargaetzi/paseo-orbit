@@ -2,8 +2,7 @@
 //
 // Every body takes a disc as wide as all that circles it, and the discs share one orbit round
 // the figure. A body with sessions under it is a lead: they circle it. No session has its name
-// written; a workspace's several sessions have no body between them, so they circle a shared
-// empty point inside the workspace's name.
+// written; a workspace's several sessions have no body between them and keep together as a group.
 import type { Node } from "./model";
 
 const TAU = Math.PI * 2;
@@ -323,7 +322,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   return { node, own, leaves, sums, leafRing, runs, builds, kids, orbit, shift: 0, bare, r: orbit + widest + 2 * u };
 }
 
-/** Sessions of one workspace, round a point with nothing on it. */
+/** Sessions of one workspace, together round a point with nothing on it. */
 function couple(node: Node, kids: Shape[], u: number, bare: boolean): Shape {
   const widest = Math.max(...kids.map((kid) => kid.r));
   const orbit = (widest + u) / Math.sin(Math.PI / kids.length);
@@ -451,7 +450,8 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     for (const { build, riders, marks, radius } of shape.builds)
       out.builds.push(buildRing(build, riders, marks, shape.node.key, x, y, radius, !input.summed?.workflow, now));
     shape.kids.forEach((kid, i) => {
-      const a = shape.shift ? along : now / 9000 + (i / shape.kids.length) * TAU + base;
+      // A body's sessions circle it. A group has none, so its sessions keep their places in it.
+      const a = shape.shift ? along : (shape.own ? now / 9000 : 0) + (i / shape.kids.length) * TAU + base;
       put(kid, { x, y }, Math.cos(a) * shape.orbit, Math.sin(a) * shape.orbit, a, base, k);
     });
     return spot;
