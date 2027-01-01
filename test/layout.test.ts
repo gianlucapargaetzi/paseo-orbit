@@ -16,10 +16,9 @@ const scene = () => [
   node("setup", [node("setup/a", [], "subagent")]),
   node("director-child", [node("issue-lead", [worker("engineer", 3)])]),
 ];
-const textWidth = (name: string) => name.length * 8;
 const boxes = { full: { width: 760, height: 600 }, portrait: { width: 440, height: 600 }, sidebar: { width: 530, height: 470 } };
 const at = (box: keyof typeof boxes, now: number, bodies = scene()) =>
-  layout(bodies, { ...boxes[box], robot: 60, textSize: 12, textWidth, now });
+  layout(bodies, { ...boxes[box], robot: 60, now });
 const apart = (a: Placed, b: Placed) => Math.hypot(a.x - b.x, a.y - b.y) >= (a.r + b.r) * 0.95;
 
 test("no two shapes overlap, nor the figure, at any time", () => {
@@ -60,24 +59,20 @@ test("a ring holds twelve", () => {
 
 test("a workspace's sessions circle each other with nothing between them", () => {
   const pair = node("ws", [node("one"), node("two")], "workspace");
-  for (const now of [0, 4000, 9000]) {
-    const { spots, titles } = at("full", now, [pair]);
+  const gaps = [0, 4000, 9000].map((now) => {
+    const { spots } = at("full", now, [pair]);
     assert.deepEqual([...spots.keys()], ["one", "two"]);
     const [a, b] = [spots.get("one")!, spots.get("two")!];
-    const [title] = titles;
-    // Opposite each other, inside the name.
-    for (const spot of [a, b]) {
-      const out = Math.hypot(spot.x - title!.x, spot.y - title!.y);
-      assert.ok(out > spot.r && out + spot.r < title!.radius);
-    }
-    assert.ok(Math.hypot((a.x + b.x) / 2 - title!.x, (a.y + b.y) / 2 - title!.y) < 1e-6);
-  }
+    assert.ok(apart(a, b));
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  });
+  // Round one point: the gap between them stays.
+  for (const gap of gaps) assert.ok(Math.abs(gap - gaps[0]!) < 1e-6, `${gaps}`);
 });
 
 test("a workspace with one top session is just that session", () => {
-  const { spots, titles } = at("full", 0, [node("ws", [node("one", [node("two")])], "workspace")]);
+  const { spots } = at("full", 0, [node("ws", [node("one", [node("two")])], "workspace")]);
   assert.deepEqual([...spots.keys()], ["one", "two"]);
-  assert.deepEqual(titles, []);
 });
 
 test("one crowded family makes every session smaller, equal ones alike", () => {
@@ -97,16 +92,15 @@ test("nothing leaves the view", () => {
       }
 });
 
-test("no session has its name written, only a workspace's group", () => {
+test("no title is laid out above any body", () => {
   const lead = { ...node("lead", [node("child")]), badge: "project lead" };
-  const pair = node("a very long workspace name indeed", [node("one"), node("two")], "workspace");
-  const { titles } = at("full", 0, [lead, pair]);
-  assert.deepEqual(titles.map((t) => t.text), ["A VERY LONG WOR…"]);
+  const pair = node("ws", [node("one"), node("two")], "workspace");
+  assert.ok(!("titles" in at("full", 0, [lead, pair])));
 });
 
 test("grown shapes are larger and keep off the figure", () => {
   const bodies = [node("one"), node("two", [node("three")])];
-  const input = { ...boxes.sidebar, robot: 60, textSize: 12, textWidth, now: 0 };
+  const input = { ...boxes.sidebar, robot: 60, now: 0 };
   const plain = layout(bodies, input);
   const grown = layout(bodies, { ...input, grow: 1.35 });
   for (const [key, spot] of grown.spots) {
@@ -118,7 +112,7 @@ test("grown shapes are larger and keep off the figure", () => {
 test("all that circles a body divides the circle evenly, what is drawn elsewhere included", () => {
   const body = node("s", [node("s/a", [], "subagent"), node("s/b", [], "task"), step("s/w", "run")]);
   // Two more circle it without being nodes: say a pull request and a service.
-  const { spots } = layout([body], { ...boxes.full, robot: 60, textSize: 12, textWidth, now: 0, extra: () => 2 });
+  const { spots } = layout([body], { ...boxes.full, robot: 60, now: 0, extra: () => 2 });
   const centre = spots.get("s")!;
   const angle = (key: string) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x);
   assert.ok(Math.abs(angle("s/b") - angle("s/a") - Math.PI / 2) < 1e-6);
@@ -140,7 +134,7 @@ test("sessions keep as far apart as what circles them reaches", () => {
   const family = () => [node("lead", [node("child")])];
   const outer = () => 60;
   for (const now of [0, 5000, 20_000]) {
-    const { spots } = layout(family(), { ...boxes.full, robot: 60, textSize: 12, textWidth, now, outer });
+    const { spots } = layout(family(), { ...boxes.full, robot: 60, now, outer });
     const [a, b] = [spots.get("lead")!, spots.get("child")!];
     assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 120, `at ${now}: ${Math.hypot(a.x - b.x, a.y - b.y)}`);
   }
@@ -161,7 +155,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
   const views = {
     sidebar: { width: 530, height: 475, robot: 55, grow: 1.35, trim: 0.85 },
     short: { width: 530, height: 330, robot: 52, grow: 1.35, trim: 0.85 },
-    narrow: { width: 440, height: 600, robot: 60, compact: true },
+    narrow: { width: 440, height: 600, robot: 60 },
     full: { width: 760, height: 600, robot: 67 },
   };
   const pulled = new Set(["c0", "c2"]);
@@ -173,7 +167,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
     const bodies = [node("lead", [...kids, node("task", [], "task")]), node("other")];
     for (const [view, box] of Object.entries(views))
       for (let now = 0; now < 120_000; now += 499) {
-        const { spots, sizes } = layout(bodies, { ...box, textSize: 12, textWidth, now, outer });
+        const { spots, sizes } = layout(bodies, { ...box, now, outer });
         const family = [...spots.values()].filter((spot) => spot.key !== "other");
         const where = `${n} in ${view} at ${now}`;
         for (const spot of spots.values()) {
@@ -194,7 +188,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
 test("pull request numbers get room of their own until space runs out", () => {
   const kids = (n: number) => [node("lead", Array.from({ length: n }, (_, i) => node(`c${i}`)))];
   const outer = (of: { key: string }, own: number, _run: number, bare: boolean) => (of.key === "c0" ? (bare ? own * 1.6 : own * 1.2 + 34) : 0);
-  const level = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, textSize: 12, textWidth, now: 0, outer }).sizes.get("c0")!.bare;
+  const level = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, now: 0, outer }).sizes.get("c0")!.bare;
   assert.equal(level(1), false);
   assert.equal(level(6), true);
 });
@@ -211,7 +205,7 @@ const busy = (kids: number) => [
     step("w2", "run"),
   ]),
 ];
-const small = { width: 530, height: 330, robot: 52, grow: 1.35, trim: 0.85, textSize: 12, textWidth, now: 0, tools: (of: { key: string }) => (of.key === "lead" ? 2 : 0) };
+const small = { width: 530, height: 330, robot: 52, grow: 1.35, trim: 0.85, now: 0, tools: (of: { key: string }) => (of.key === "lead" ? 2 : 0) };
 const views = {
   sidebar: small,
   medium: { ...small, ...boxes.full, grow: 1, trim: 1 },
