@@ -4,6 +4,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { AgentCard, EmptyCard } from "./agent-card";
 import { createEngine, type Engine } from "./engine.web";
 import { OrbitFrame } from "./orbit-frame";
+import { mailOf } from "./mail";
 import { useBottomGap } from "./phone";
 import {
   buildTree,
@@ -94,11 +95,13 @@ function Orbit({
       center,
       settings,
       stars,
+      // From the whole tree: a lead not drawn just has no end to fly to.
+      mail: mailOf(all),
       busy: center
         ? center.state === "working"
         : bodies.some((b) => b.state === "working"),
     };
-  }, [tree, center, settings, stars]);
+  }, [all, tree, center, settings, stars]);
 
   const openTarget = ({ serverId, agentId, workspaceId }: Target) => {
     if (agentId) nav.current?.openAgent({ agentId, serverId });

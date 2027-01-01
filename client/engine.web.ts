@@ -8,6 +8,8 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
+import { createPost, tethered, type Mail } from "./mail";
+import { drawMail } from "./mail.web";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, type Node, type Pull, type State } from "./model";
 import {
@@ -100,7 +102,7 @@ const CSS_VARS: Record<string, string> = {
   "--bg-0": "#05070d",
 };
 
-export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number };
+export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number; mail?: Mail[] };
 export type Engine = { set(scene: Scene): void; destroy(): void };
 
 /** A role's solid, from plain to intricate. */
@@ -135,6 +137,8 @@ const GREEN_RGB = [74, 222, 128];
 /** A build workflow alone has nine steps, and they all stay while it runs. */
 const MAX_MOONS = 12;
 
+/** Kept across views, so that a message does not fly again in the next one. */
+const post = createPost();
 /** Kept across views, so a merge seen while the sidebar was hidden still bursts. */
 const seePull = watchEnds();
 /** How long a merged or closed diamond takes to dissolve when its time is up. */
@@ -200,7 +204,12 @@ export function createEngine(
   });
   const pointerSetup = resolvePointerSetup(true);
   let sim: any = null;
+  /** What is drawn, its states calmed where tethers show instead. */
   let scene: Scene = { bodies: [], center: null, busy: false };
+  /** The same bodies with their states as they are. */
+  let raw: Node[] = [];
+  /** The directors now calmed. */
+  let calm = new Set<string>();
   let shown: string | null = "";
   let hovered: string | null = null;
   /** Whether what is under the pointer is a build's ring. */
@@ -324,7 +333,10 @@ export function createEngine(
     const bodies = given.bodies
       .flatMap((b) => (ringed.has(b.key) ? b.children.filter((c) => c.kind === "session") : [b]))
       .filter((b) => b.kind !== "pull" && !summed.has(b.key));
-    const next = { ...given, bodies };
+    raw = bodies;
+    // By what the last frame drew, so that a question that arrives is never red first.
+    calm = tetheredNow(given.mail);
+    const next = { ...given, bodies: bodies.map(hush) };
     const t = performance.now();
     const center = next.center?.key ?? null;
     // A change of view places everyone at once; within a view, arrivals fly in.
@@ -377,6 +389,25 @@ export function createEngine(
     }
     shown = center;
     scene = next;
+  }
+
+  /** The sidebar draws no tethers. */
+  const tetheredNow = (mail: Mail[] = []) => (small ? new Set<string>() : tethered(mail, new Set(targets.map((t) => t.node.key))));
+
+  /** A lead's question shows as its tether, not as red light: on the director, and on a workspace red only for it. */
+  function hush(node: Node): Node {
+    const children = node.children.map(hush);
+    const on = node.hushes ? node.hushes.every((key) => calm.has(key)) : calm.has(node.key);
+    return { ...node, children, ...(on && node.hushed ? { state: node.hushed } : {}) };
+  }
+
+  /** Follows what the last frame drew: a lead or director that appears or leaves changes who is calm. */
+  function rehush() {
+    const next = tetheredNow(scene.mail);
+    if (next.size === calm.size && [...next].every((key) => calm.has(key))) return;
+    calm = next;
+    scene = { ...scene, bodies: raw.map(hush) };
+    for (const b of scene.bodies) orbit.setStatus(b.key, b.state === "working" ? "working" : "idle");
   }
 
   function tagFor(id: string) {
@@ -1448,6 +1479,7 @@ export function createEngine(
     const snap = machine.update(now);
     fitBacking(figure, sim.size);
     drawFrame(sim, figure, now, now, snap, 0, 0, pointerSetup);
+    rehush();
     const orbitFrame = orbit.update(now);
     for (const cue of orbit.takeCues()) {
       if (cue.kind === "receive") sim.receiveAt = now;
@@ -1614,10 +1646,28 @@ export function createEngine(
     drawLeaving(overlay, done, now);
     // Only now, so that they gain a pointer and a name, but no diamonds or light of their own.
     targets.push(...moonTargets);
+    // The small view was not designed for it.
+    if (!small && scene.mail) drawPost(overlay, scene.mail, now);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) point(hit(pointer));
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
     drawLabels();
+  }
+
+  function drawPost(ctx: any, mail: Mail[], now: number) {
+    const dpr = window.devicePixelRatio || 1;
+    const middle = { x: view.width / 2, y: view.top + view.height / 2 };
+    const bodies = new Map(
+      targets.map(({ node, x, y, reach, solid }) => [
+        node.key,
+        // The director's body is the larger solid; a lead's dust starts inside its reach.
+        { x: middle.x + x * view.scale, y: middle.y + y * view.scale, r: (node.role === "director" ? solid * 1.1 : reach * 0.75) * view.scale },
+      ]),
+    );
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height), now);
+    ctx.restore();
   }
 
   /** Where an event is, in scene coordinates. */

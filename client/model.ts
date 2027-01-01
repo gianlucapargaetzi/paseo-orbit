@@ -6,6 +6,8 @@
 
 import type { RepoPull } from "../shared/pulls";
 import { attachPulls, type Checkout } from "./pulls.ts";
+import { questionsOf } from "./permission.ts";
+import { LEAD_COLORS, leadFor, type Mail } from "./mail.ts";
 
 export const PARENT_LABEL = "paseo.parent-agent-id";
 export const PARENT_HOST_LABEL = "paseo.parent-server-id";
@@ -16,13 +18,16 @@ export const LINK_HOST_LABEL = "orbit.parent-server-id";
 export const ROLE_LABEL = "orbit.role";
 
 /** Where a session hangs in the tree and what it is there, read from its labels. */
-export function readLabels(labels: Record<string, string> | null | undefined): Pick<Session, "parentId" | "parentHost" | "role"> {
+export function readLabels(labels: Record<string, string> | null | undefined): Pick<Session, "parentId" | "parentHost" | "role" | "scope"> {
   return {
+    ...(labels?.[SCOPE_LABEL] ? { scope: labels[SCOPE_LABEL] } : {}),
     parentId: labels?.[PARENT_LABEL] ?? labels?.[LINK_LABEL] ?? null,
     parentHost: labels?.[PARENT_HOST_LABEL] ?? labels?.[LINK_HOST_LABEL] ?? null,
     role: labels?.[ROLE_LABEL] ?? null,
   };
 }
+/** The repository a lead looks after. */
+export const SCOPE_LABEL = "lead.scope";
 /** Roles whose title is always written over their session, with or without sessions under it. */
 const ROLE_TITLE: Record<string, string> = { director: "director", "project-lead": "project lead" };
 
@@ -39,6 +44,11 @@ export type Session = {
   parentId: string | null;
   parentHost: string | null;
   role: string | null;
+  scope?: string | null;
+  /** Permission requests not answered yet. */
+  pending?: { kind?: string; input?: unknown }[];
+  /** Messages it just sent to other agents, `to` by agent id. */
+  sent?: { id: string; to: string; at: number }[];
   /** `recent`: started since the last message to the session. */
   subagents: { id: string; label: string; running: boolean; recent?: boolean; failed?: boolean; step?: boolean; going?: boolean; run?: string; workflow?: boolean }[];
   /** Shells and monitors still running after the turn. */
@@ -133,6 +143,12 @@ export type Node = {
   /** Why it needs the user, when `state` is waiting. */
   reason?: string;
   unread?: boolean;
+  /** A director's: the messages and open questions between it and its leads. */
+  mail?: Mail;
+  /** Its state without the open questions of its leads, which a view that draws them can show instead. */
+  hushed?: State;
+  /** A workspace's: the directors whose `hushed` its own depends on. */
+  hushes?: string[];
   /** External services it is calling right now, by name. */
   tools?: string[];
   /** The sessions it started that are still at work, by name. */
@@ -272,6 +288,8 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
     }
   }
 
+  deliver([...sessions.values()], projects);
+
   // Hang child sessions under their parents, which may be on another host.
   const parentKey = ({ session, host }: { session: Session; host: HostData }) =>
     session.parentId ? keyOf(session.parentHost ?? host.serverId, session.parentId) : null;
@@ -321,15 +339,18 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
       // Its sessions all work for a parent elsewhere, so they are shown there.
       if (!inside.length && tabs.has(keyOf(host.serverId, w.id))) continue;
       const children = inside.map((r) => r.node);
+      const state = mostUrgent(
+        children.map((c) => c.state),
+        workspaceState(w.status),
+      );
+      const calm = mostUrgent(children.map((c) => c.hushed ?? c.state), state);
       top.push({
         key: keyOf(host.serverId, w.id),
         name: w.name,
         kind: "workspace",
         project: w.project,
-        state: mostUrgent(
-          children.map((c) => c.state),
-          workspaceState(w.status),
-        ),
+        state,
+        ...(calm === state ? {} : { hushed: calm, hushes: children.filter((c) => c.hushed).map((c) => c.key) }),
         role: null,
         unread: children.some((c) => c.unread),
         machine: host.label,
@@ -351,6 +372,39 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   for (const host of hosts)
     for (const w of host.workspaces) if (w.checkout) checkouts.set(keyOf(host.serverId, w.id), w.checkout);
   return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost, hosts.flatMap((h) => h.ended ?? []));
+}
+
+/** Gives every director its mail with the project leads. */
+function deliver(all: { session: Session; host: HostData; node: Node }[], projects: Map<string, string>) {
+  const leads = all
+    .filter((e) => e.session.role === "project-lead")
+    .map(({ session, host, node }) => {
+      const project = session.workspaceId ? projects.get(keyOf(host.serverId, session.workspaceId)) : undefined;
+      const title = session.title?.replace(/^lead\s+|\s+lead$/gi, "");
+      const names = [session.scope, project, title].flatMap((name) => (name ? [name.split("/").pop()!] : []));
+      return { id: session.id, key: node.key, names };
+    })
+    // Colours follow the project names, so a restart does not deal them anew.
+    .sort((a, b) => (a.names[0] ?? a.key).localeCompare(b.names[0] ?? b.key))
+    .map((lead, i) => ({ ...lead, color: LEAD_COLORS[i % LEAD_COLORS.length]! }));
+  for (const { session, node } of all) {
+    if (session.role !== "director") continue;
+    const pending = session.pending ?? [];
+    const questions = pending.flatMap((request) => (request.kind === "question" ? questionsOf(request.input) : []));
+    const named = questions.map((question) => leadFor(question, leads));
+    const asking = [...new Set(named.flatMap((lead) => (lead ? [lead] : [])))];
+    node.mail = {
+      from: node.key,
+      asking: asking.map((lead) => ({ to: lead.key, color: lead.color })),
+      sent: (session.sent ?? []).flatMap(({ id, to, at }) => {
+        const lead = leads.find((l) => l.id === to);
+        return lead ? [{ id, to: lead.key, color: lead.color, at }] : [];
+      }),
+    };
+    // Anything else it waits for still needs you.
+    if (session.waiting && questions.length && named.every(Boolean) && pending.every((r) => r.kind === "question"))
+      node.hushed = sessionState({ ...session, waiting: false });
+  }
 }
 
 /** Whether workflow steps hang under a node, at any depth. */
