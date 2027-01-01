@@ -27,7 +27,7 @@ Update with `paseo plugin update paseo-orbit`, remove with `paseo plugin remove 
 
 ## What it reads
 
-Titles, states and usage figures of the agents on your connected hosts, the last 200 timeline entries of loaded sessions (to find subagents), and, for this host, the pull requests of the GitHub repositories in this host's workspaces, through your `gh` login. To ask the local daemon it reads the listen address from `config.json` and uses `PASEO_PASSWORD` if set. It sends nothing to any other service.
+Titles, states and usage figures of the agents on your connected hosts, the last 200 timeline entries of loaded sessions (to find subagents and the director's messages), the labels and pending questions of sessions, and, for this host, the pull requests of the GitHub repositories in this host's workspaces, through your `gh` login. To ask the local daemon it reads the listen address from `config.json` and uses `PASEO_PASSWORD` if set. It sends nothing to any other service.
 
 ## What it shows
 
@@ -42,6 +42,7 @@ Titles, states and usage figures of the agents on your connected hosts, the last
 - **Workspaces with several sessions**: the sessions circle each other, with the workspace name curved round them and nothing in the middle.
 - **Roles**: a session labelled `orbit.role` `director` or `project-lead` is gold with a soft glow, also when idle (red and green still win).
 - **Director and project leads**: they are sessions in the orbit like any other. A `project-lead` attached to a `director` orbits on its own, with no line to it, and the director does not show as waiting for it. A lead's builds still circle their lead, and other sessions attached to the director circle the director.
+- **Messages and questions**: a message the director sends to a project lead flies to it as three small moons, round the figure, and bursts into dust there. A question the director asks you for a lead flies from the lead to the director; a thin line then stays between them until you answer, and dissolves from the director to the lead. Moons, dust and line are in the lead's colour (six colours, dealt by repository name). The director does not turn red for such a question; it does for any other request. Which lead a question is for is read from its words: the first lead whose repository, project or session name (`Lead <name>`) stands in its header, else in its text, so a question that only mentions a lead counts for it. Messages are the `send_agent_prompt` calls in the director's history, so only those of a loaded director show, and not ones sent with the `paseo` command. On the Orbit screen only: the sidebar keeps the director red.
 - **Projects**: a faint colour cloud lies behind each family, one colour per Paseo project. With more than six projects some share a colour.
 - **Context**: a light inside each session grows as its context fills, and pulses white above 85%.
 - **Waiting**: the figure turns to the session waiting for you, an issue build on its ring included, one after another when there are several.
@@ -129,7 +130,7 @@ npm test && npm run typecheck
 paseo plugin reload paseo-orbit
 ```
 
-`client/model.ts` builds the tree, `client/useHostData.ts` reads the hosts, `client/engine.web.ts` draws.
+`client/model.ts` builds the tree, `client/useHostData.ts` reads the hosts, `client/engine.web.ts` draws, `client/mail.ts` and `client/mail.web.ts` time and draw the director's messages and questions.
 `client/vendor/scene.js` is generated from [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) (MIT, `THIRD_PARTY_LICENSE`). Rebuild it with `npm run vendor -- /path/to/infinitary-apps`; the commit used is in the file's first line.
 
 ## Limits
