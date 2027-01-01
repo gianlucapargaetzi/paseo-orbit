@@ -921,7 +921,7 @@ export function createEngine(
     return [{ node: rim.node, ...inScene(pointer), reach: 14, rim: true }];
   }
 
-  /** From a session to one it waits for: dashes that run towards the one at work. */
+  /** To a subagent or step at work: dashes that run towards it. Sessions only circle, with no line. */
   function drawLink(ctx: any, fromX: number, fromY: number, toX: number, toY: number, child: Node, time: number) {
     const cx = view.width / 2 / view.scale;
     const cy = full.height / 2 / view.scale;
@@ -1166,21 +1166,6 @@ export function createEngine(
 
   /** Everything that circles a body, and the sessions round a lead. */
   function drawArranged(plan: Layout, time: number) {
-    const middle = middleOf();
-    for (const { from, to } of plan.links) {
-      if (atWork(to.node)) drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
-      else {
-        const ctx = far.getContext("2d");
-        ctx.save();
-        ctx.strokeStyle = "#7fdcff";
-        ctx.globalAlpha = 0.18;
-        ctx.beginPath();
-        ctx.moveTo(middle.x + from.x, middle.y + from.y);
-        ctx.lineTo(middle.x + to.x, middle.y + to.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
     const next = new Map<string, Ring>();
     const steps = new Set<string>();
     /** Steps still splitting off, where each is meanwhile. */
@@ -1317,7 +1302,7 @@ export function createEngine(
         y = Math.max(-halfH, Math.min(halfH, y));
       }
       const depth = (Math.sin(angle) + 1) / 2;
-      if (atWork(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
+      if (moon.kind !== "session" && atWork(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
       drawSmall(moon, x, y, depth, size, i, time);
       const solid = size / SIZE_PER_RADIUS;
       if (moon.kind === "session") moonTargets.push({ node: moon, x, y, reach: solid * 1.4, solid });
@@ -1552,8 +1537,8 @@ export function createEngine(
       // After the clusters have moved it, so sparks aim where it is drawn.
       fx.seen(cm.id, cm);
       targets.push({ node, x: cm.x, y: cm.y, reach: cm.size, solid: cm.size / SIZE_PER_RADIUS });
-      // Looking inside a session, the link starts at the figure.
-      if (atWork(node) && scene.center?.children.some((c) => c.key === node.key))
+      // Looking inside, the link to a subagent starts at the figure.
+      if (node.kind !== "session" && atWork(node) && scene.center?.children.some((c) => c.key === node.key))
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
       if (!plan) drawMoons(cm, node, now);
     }

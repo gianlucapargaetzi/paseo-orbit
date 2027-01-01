@@ -79,7 +79,7 @@ A tap on an agent does not open its chat. A small panel drops in at the top and 
 - Model picker and attachments are in the full chat.
 - The same happens in any narrow (compact) window. The strip Paseo leaves above the home indicator is measured and drawn over (`client/phone.ts`).
 
-A session with a started session still at work shows as waiting for it, not idle, with a dashed line to it.
+A session with a started session still at work shows as waiting for it, not idle. The started session circles it, with no line between them.
 
 ## Workflow steps
 

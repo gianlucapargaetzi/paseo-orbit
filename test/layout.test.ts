@@ -61,9 +61,8 @@ test("a ring holds twelve", () => {
 test("a workspace's sessions circle each other with nothing between them", () => {
   const pair = node("ws", [node("one"), node("two")], "workspace");
   for (const now of [0, 4000, 9000]) {
-    const { spots, links, titles } = at("full", now, [pair]);
+    const { spots, titles } = at("full", now, [pair]);
     assert.deepEqual([...spots.keys()], ["one", "two"]);
-    assert.equal(links.length, 0);
     const [a, b] = [spots.get("one")!, spots.get("two")!];
     const [title] = titles;
     // Opposite each other, inside the name.
@@ -411,13 +410,12 @@ test("under a director, leads circle it and each build circles its own lead", ()
   const bodies = [node("director", [node("one", [node("b1"), node("b2")]), node("two", [node("b3")]), node("bare")]), node("other")];
   const parents = { one: "director", two: "director", bare: "director", b1: "one", b2: "one", b3: "two" };
   for (let now = 0; now < 200_000; now += 9973) {
-    const { spots, links } = at("full", now, bodies);
+    const { spots } = at("full", now, bodies);
     const far = (a: string, b: string) => Math.hypot(spots.get(a)!.x - spots.get(b)!.x, spots.get(a)!.y - spots.get(b)!.y);
     for (const build of ["b1", "b2", "b3"]) {
       const own = parents[build as keyof typeof parents];
       for (const not of ["director", "one", "two", "bare"].filter((key) => key !== own))
         assert.ok(far(build, own) < far(build, not), `${build} is nearer ${not} at ${now}`);
     }
-    assert.deepEqual(links.map((link) => `${link.from.key}>${link.to.key}`).sort(), Object.entries(parents).map(([to, from]) => `${from}>${to}`).sort());
   }
 });
