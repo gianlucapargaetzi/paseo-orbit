@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachPulls } from "../client/pulls.ts";
-import { dropDonePulls, dropIdle, onlyActive } from "../client/model.ts";
+import { attachPulls, pullColor } from "../client/pulls.ts";
+import { buildTree, dropDonePulls, dropIdle, onlyActive, workflowSteps } from "../client/model.ts";
 
 const node = (key: string, name: string, extra: any = {}) => ({ key, name, kind: "session", state: "idle", children: [], ...extra }) as any;
 const pull = (number: number, branch: string, repo = "github.com/me/shop") => ({ repo, number, branch, title: "t", state: "open", checks: "none", url: `u${number}` });
@@ -60,4 +60,46 @@ test("a checkout on the wip branch of its issue still holds it", () => {
   );
   assert.deepEqual([feat, fix, ...others].map((n) => n.pulls?.map((p: any) => p.number)), [[16], [17], undefined, undefined, undefined, undefined]);
   assert.deepEqual(tree.slice(6).map((n) => n.name), ["#18 t"]);
+});
+
+const GREEN = "#3fb950";
+
+test("a draft is not green, whatever its checks", () => {
+  const colors = ["none", "success", "pending", "failure"].map((checks) => pullColor({ state: "draft", checks }));
+  assert.deepEqual(colors, ["#8b949e", "#8b949e", "#d29922", "#f85149"]);
+});
+
+test("an open one keeps the colour of its checks, green without any", () => {
+  const colors = ["none", "success", "pending", "failure"].map((checks) => pullColor({ state: "open", checks }));
+  assert.deepEqual(colors, [GREEN, GREEN, "#d29922", "#f85149"]);
+  assert.deepEqual(["merged", "closed"].map((state) => pullColor({ state, checks: "none", building: true })), ["#a371f7", "#f85149"]);
+});
+
+/** The colour of pull request 34 among sessions of one host. */
+const colorAmong = (sessions: any[], branch = "fix/31-save") => {
+  const host = {
+    serverId: "h",
+    label: "h",
+    workspaces: [{ id: "w", name: "desk", status: "done", generic: true, project: "shop", checkout: { repo: "github.com/me/shop", branch: "main" } }],
+    sessions: sessions.map((s) => ({ workspaceId: "w", title: s.id, status: "idle", waiting: false, parentId: null, parentHost: null, role: null, subagents: [], ...s })),
+    pulls: [pull(34, branch)],
+  };
+  const all = (nodes: any[]): any[] => nodes.flatMap((n) => [n, ...all(n.children)]);
+  return pullColor(all(buildTree([host], "h")).flatMap((n) => n.pulls ?? [])[0]);
+};
+const step = (going: boolean) => workflowSteps({ "orbit.steps": [{ id: "1", label: "review", state: "done", going }] }, "idle");
+const workflow = (running: boolean) => [{ id: "r", label: "build", running, workflow: true }];
+
+test("one whose issue workflow still runs is not green", () => {
+  for (const subagents of [step(true), workflow(true)]) {
+    assert.equal(colorAmong([{ id: "maker", created: ["u34"], subagents }]), "#d29922");
+    assert.equal(colorAmong([{ id: "Build #31", subagents }]), "#d29922");
+    // Opened by one session while the issue's build still runs in another.
+    assert.equal(colorAmong([{ id: "maker", created: ["u34"] }, { id: "Build #31", subagents }]), "#d29922");
+  }
+});
+
+test("it is green again once the workflow has ended, and beside another issue's workflow", () => {
+  for (const subagents of [step(false), workflow(false)]) assert.equal(colorAmong([{ id: "Build #31", subagents }]), GREEN);
+  assert.equal(colorAmong([{ id: "maker", created: ["u34"] }, { id: "Build #7", subagents: step(true) }]), GREEN);
 });

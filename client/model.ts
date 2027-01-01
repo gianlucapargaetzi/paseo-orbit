@@ -75,7 +75,8 @@ export function workflowSteps(metadata: unknown, status: string): Session["subag
       : [],
   );
 }
-export type Pull = { number?: number; title: string; checks: string; state: string; url?: string; doneAt?: number };
+/** `building`: a workflow for it still runs. */
+export type Pull = { number?: number; title: string; checks: string; state: string; url?: string; doneAt?: number; building?: boolean };
 /** `generic`: the name is only the project folder's, so a session title says more. */
 export type Workspace = { id: string; name: string; status: string; generic?: boolean; project?: string; checkout?: Checkout };
 export type HostData = {
@@ -93,6 +94,8 @@ export type Node = {
   info?: Info;
   pulls?: Pull[];
   created?: string[];
+  /** A session with a workflow run that has not ended. */
+  building?: boolean;
   /** The name of the host it runs on, the screen's own included. */
   machine?: string;
   name: string;
@@ -214,6 +217,8 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
           tools: s.tools,
           info: s.info,
           created: s.created,
+          // A failed or closed session runs nothing, whatever was written last.
+          building: s.status !== "error" && s.status !== "closed" && s.subagents.some((sub) => sub.going || (sub.workflow && sub.running)),
           machine: host.label,
           place: only ? workspace : undefined,
           role: s.role,
