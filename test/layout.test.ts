@@ -59,10 +59,15 @@ test("a ring holds twelve", () => {
 
 test("a workspace's sessions circle each other with nothing between them", () => {
   const pair = node("ws", [node("one"), node("two")], "workspace");
-  for (const now of [0, 4000, 9000]) {
+  const gaps = [0, 4000, 9000].map((now) => {
     const { spots } = at("full", now, [pair]);
     assert.deepEqual([...spots.keys()], ["one", "two"]);
-  }
+    const [a, b] = [spots.get("one")!, spots.get("two")!];
+    assert.ok(apart(a, b));
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  });
+  // Round one point: the gap between them stays.
+  for (const gap of gaps) assert.ok(Math.abs(gap - gaps[0]!) < 1e-6, `${gaps}`);
 });
 
 test("a workspace with one top session is just that session", () => {
