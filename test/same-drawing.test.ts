@@ -55,3 +55,20 @@ test("a workflow of one step is summarised along with the longer ones", () => {
   assert.equal(summarised("a"), true);
   assert.equal(summarised("first-step"), true);
 });
+
+test("equal sessions under two leads without a director have the same size", () => {
+  const sessions = [
+    session("skills", null, "project-lead"),
+    session("orbit", null, "project-lead"),
+    session("build-78", "skills", null, 1),
+    session("build-28", "orbit", null, 1),
+    // Five more under one lead only, which makes that family the crowded one.
+    ...["a", "b", "c", "d", "e"].map((id) => session(id, "orbit", null)),
+  ];
+  const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
+  for (const on of [false, true]) {
+    const summed = { subagents: on, tools: on, workflow: on };
+    const { spots } = layout(tree, { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true, summed });
+    assert.equal(spots.get("h:build-28")!.r, spots.get("h:build-78")!.r, `summed ${on}`);
+  }
+});

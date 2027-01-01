@@ -81,10 +81,12 @@ test("a workspace with one top session is just that session", () => {
   assert.deepEqual(titles, []);
 });
 
-test("a deep family shrinks by itself, the others keep their size", () => {
-  const deep = node("top", [node("mid", [node("low", [step("a", "run"), step("b", "run")])])]);
+test("one crowded family makes every session smaller, equal ones alike", () => {
+  const crowded = node("top", Array.from({ length: 20 }, (_, i) => node(`top/${i}`)));
   const alone = at("sidebar", 0, [node("one"), node("two")]).spots.get("one")!.r;
-  assert.equal(at("sidebar", 0, [node("one"), node("two"), deep]).spots.get("one")!.r, alone);
+  const { spots } = at("sidebar", 0, [node("one"), node("two"), crowded]);
+  assert.ok(spots.get("one")!.r < alone);
+  assert.equal(spots.get("one")!.r, spots.get("two")!.r);
 });
 
 test("nothing leaves the view", () => {
@@ -256,7 +258,7 @@ test("what is drawn in full shrinks when it does not fit, clear of the figure", 
 });
 
 test("summaries share one circle round their session, and open again once switched off", () => {
-  const memory = { ks: new Map(), offsets: new Map(), bare: new Map(), cast: "" };
+  const memory = { offsets: new Map(), cast: "" };
   const on = { subagents: true, tools: true, workflow: true };
   const summed = layout(busy(6), { ...small, memory, elapsed: 16, summed: on });
   const lead = summed.spots.get("lead")!;
@@ -270,11 +272,13 @@ test("summaries share one circle round their session, and open again once switch
   assert.ok(open.spots.has("t1") && open.spots.has("w1"));
 });
 
-test("in full too, a family too large for its place shrinks by itself", () => {
+test("in full too, one family too large for its place makes equal sessions smaller alike", () => {
   const full = { subagents: false, tools: false, workflow: false };
   const family = node("lead", [0, 1, 2].map((i) => worker(`b${i}`, 6, 2)));
-  const size = (bodies: any[]) => layout(bodies, { ...views.medium, outer: () => 60, summed: full }).spots.get("one")!.r;
-  assert.equal(size([node("one"), family]), size([node("one"), node("two")]));
+  const drawn = (bodies: any[]) => layout(bodies, { ...views.medium, outer: () => 60, summed: full }).spots;
+  const spots = drawn([node("one"), node("two"), family]);
+  assert.ok(spots.get("one")!.r < drawn([node("one"), node("two")]).get("one")!.r);
+  assert.equal(spots.get("one")!.r, spots.get("two")!.r);
 });
 
 const agent = (key: string) => step(key, "run");

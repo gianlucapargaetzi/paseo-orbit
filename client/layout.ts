@@ -76,7 +76,7 @@ type Point = { x: number; y: number };
 /** What is left of a jump, round what the shape circles, and where it was last shown. */
 type Offset = { r: Spring; a: Spring; shown: Point };
 /** What is kept between frames, so shapes glide to new places and sizes instead of jumping. */
-export type Memory = { ks: Map<string, Spring>; offsets: Map<string, Offset>; bare: Map<string, boolean>; cast: string };
+export type Memory = { k?: Spring; bare?: boolean; offsets: Map<string, Offset>; cast: string };
 export type Input = {
   width: number;
   height: number;
@@ -347,38 +347,31 @@ function couple(node: Node, kids: Shape[], u: number, input: Input, bare: boolea
 }
 
 /**
- * The largest scale for each disc at which all of them fit on one orbit round the figure.
- * A family too large for its place shrinks by itself: the others stay as they are. Before it
- * gets small, no room is kept for the numbers of pull requests. None ever reaches the figure.
+ * The largest scale at which all discs fit on one orbit round the figure. All are drawn at one
+ * scale, the one the family largest by itself needs, so that equal sessions look the same under
+ * any lead. Before they get small, no room is kept for the numbers of pull requests. None ever
+ * reaches the figure.
  */
 function fit(bodies: readonly Node[], input: Input) {
   const grow = input.grow ?? 1;
   const unit = Math.min(1.25, Math.min(input.width, input.height) / 500) * grow;
   const half = Math.min(input.width, input.height) / 2 - EDGE;
   const largest = (half - input.robot - CLEAR) / 2;
-  const radius = (node: Node, k: number, bare: boolean) => measure(node, 0, unit, k, input, bare).r;
-  // Where all of them together are too many, none keeps room for numbers.
-  for (let least = false; ; least = true) {
-    const own = bodies.map((node) => {
-      // Going back to more detail takes a little air to spare, so that nothing flickers.
-      const before = input.memory?.bare.get(node.key);
-      for (let bare = least; ; bare = true) {
-        const bound = bare ? LEAST : before ? TIGHT + 0.04 : TIGHT;
-        let k = 1;
-        while (k > bound && radius(node, k, bare) > largest) k -= 0.02;
-        if (bare || radius(node, k, bare) <= largest) return { k, bare };
-      }
-    });
-    const bare = own.map((o) => o.bare);
-    for (let most = 1; ; most -= 0.02) {
-      const ks = own.map((o) => Math.min(o.k, most));
-      const radii = bodies.map((node, i) => radius(node, ks[i]!, bare[i]!));
-      const widest = Math.max(0, ...radii);
-      const arcs = (orbit: number) => radii.reduce((sum, r) => sum + 2 * Math.asin(Math.min(1, (r + 4) / Math.max(1, orbit))), 0);
-      // A family too large even by itself reaches towards the edge; shrinking the others would not help it.
+  const radii = (k: number, bare: boolean) => bodies.map((node) => measure(node, 0, unit, k, input, bare).r);
+  for (let bare = false; ; bare = true) {
+    // Going back to more detail takes a little air to spare, so that nothing flickers.
+    const bound = bare ? LEAST : input.memory?.bare ? TIGHT + 0.04 : TIGHT;
+    let k = 1;
+    while (k > bound && Math.max(...radii(k, bare)) > largest) k -= 0.02;
+    if (!bare && Math.max(...radii(k, bare)) > largest) continue;
+    for (; ; k -= 0.02) {
+      const all = radii(k, bare);
+      const widest = Math.max(...all);
+      // A family too large even when small reaches towards the edge.
       const orbit = Math.max(input.robot + CLEAR + widest, half - widest);
-      if (arcs(orbit) <= TAU || (least && most < LEAST)) return { unit, ks, bare };
-      if (!least && most < TIGHT) break;
+      const used = all.reduce((sum, r) => sum + 2 * Math.asin(Math.min(1, (r + 4) / Math.max(1, orbit))), 0);
+      if (used <= TAU || (bare && k < LEAST)) return { unit, k, bare };
+      if (!bare && k < TIGHT) break;
     }
   }
 }
@@ -389,15 +382,11 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   const target = fit(bodies, input);
   const { now, elapsed } = input;
   const memory = elapsed === undefined ? undefined : input.memory;
-  bodies.forEach((node, i) => memory?.bare.set(node.key, target.bare[i]!));
-  const ks = bodies.map((node, i) => {
-    if (!memory) return target.ks[i]!;
-    const s = memory.ks.get(node.key) ?? { x: target.ks[i]!, v: 0 };
-    memory.ks.set(node.key, s);
-    return spring(s, target.ks[i]!, elapsed!);
-  });
+  if (memory) memory.bare = target.bare;
+  // One spring for all, so that equal sessions also match while the size changes.
+  const k = memory ? spring((memory.k ??= { x: target.k, v: 0 }), target.k, elapsed!) : target.k;
 
-  const shapes = bodies.map((node, i) => measure(node, 0, target.unit, ks[i]!, input, target.bare[i]!));
+  const shapes = bodies.map((node) => measure(node, 0, target.unit, k, input, target.bare));
   const widest = Math.max(...shapes.map((s) => s.r));
   const room = { x: input.width / 2 - widest - EDGE, y: input.height / 2 - widest - EDGE };
   // A view with no room at all: shapes keep off the figure and run into the edge.
@@ -411,7 +400,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   // Who is there and how much room each takes: when that changes, shapes may jump, while all
   // other movement is continuous.
   const cast = (s: Shape): string => `${s.node.key}:${Math.round(s.r)}(${s.kids.map(cast)})`;
-  const present = memory ? bodies.map((node, i) => cast(measure(node, 0, 1, 1, input, false)) + target.bare[i]).join() : "";
+  const present = memory ? bodies.map((node) => cast(measure(node, 0, 1, 1, input, false)) + target.bare).join() : "";
   const changed = !!memory && memory.cast !== present;
   if (memory) memory.cast = present;
   const offsets = new Map<string, Offset>();
@@ -491,7 +480,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     const base = from + wide[i]! / 2;
     from += wide[i]! + spare;
     const a = base + now / 16000 + 2.4;
-    put(shape, { x: 0, y: 0 }, Math.cos(a) * rx, Math.sin(a) * ry, a, base, ks[i]!);
+    put(shape, { x: 0, y: 0 }, Math.cos(a) * rx, Math.sin(a) * ry, a, base, k);
   });
   // Whoever left is forgotten, so a return does not start from an old place.
   if (memory) memory.offsets = offsets;

@@ -216,7 +216,7 @@ export function createEngine(
   /** The figure's size without anything covering it. */
   let baseScale = 1;
   let figurePx = FIGURE.max;
-  const memory: Memory = { ks: new Map(), offsets: new Map(), bare: new Map(), cast: "" };
+  const memory: Memory = { offsets: new Map(), cast: "" };
   /** When each step and each workflow circle was first drawn in this view. */
   const born = new Map<string, number>();
   type Ring = { owner: string; radius: number; steps: { angle: number; r: number; node: Node }[] };
@@ -330,9 +330,9 @@ export function createEngine(
     // A change of view places everyone at once; within a view, arrivals fly in.
     const settled = center !== shown || scene.bodies.length === 0;
     if (center !== shown) {
-      memory.ks.clear();
+      delete memory.k;
       memory.offsets.clear();
-      memory.bare.clear();
+      delete memory.bare;
       born.clear();
       seeds.clear();
       opening.clear();
