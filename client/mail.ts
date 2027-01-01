@@ -51,6 +51,11 @@ export function leadFor<T extends { names: string[] }>(question: { header?: unkn
   return undefined;
 }
 
+/** The directors among `drawn` whose every asking lead is drawn too: each question has its tether. */
+export function tethered(mail: readonly Mail[], drawn: ReadonlySet<string>): Set<string> {
+  return new Set(mail.filter((m) => drawn.has(m.from) && m.asking.every((a) => drawn.has(a.to))).map((m) => m.from));
+}
+
 export function mailOf(nodes: readonly { mail?: Mail; children: any[] }[]): Mail[] {
   return nodes.flatMap((node) => [...(node.mail ? [node.mail] : []), ...mailOf(node.children)]);
 }

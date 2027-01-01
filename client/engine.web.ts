@@ -8,7 +8,7 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
-import { createPost, type Mail } from "./mail";
+import { createPost, tethered, type Mail } from "./mail";
 import { drawMail } from "./mail.web";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, type Node, type Pull, type State } from "./model";
@@ -204,7 +204,12 @@ export function createEngine(
   });
   const pointerSetup = resolvePointerSetup(true);
   let sim: any = null;
+  /** What is drawn, its states calmed where tethers show instead. */
   let scene: Scene = { bodies: [], center: null, busy: false };
+  /** The same bodies with their states as they are. */
+  let raw: Node[] = [];
+  /** The directors now calmed. */
+  let calm = new Set<string>();
   let shown: string | null = "";
   let hovered: string | null = null;
   /** Whether what is under the pointer is a build's ring. */
@@ -317,8 +322,6 @@ export function createEngine(
   function set(given: Scene) {
     sky?.earned(given.stars ?? 0);
     loose = given.bodies.filter((b) => b.kind === "pull");
-    // A question of a lead shows as its tether here, not as the director's red light.
-    const calm = (b: Node) => (!small && b.hushed ? { ...b, state: b.hushed } : b);
     settings = given.settings ?? DEFAULT_SETTINGS;
     const inside = given.center;
     hub = inside ? summaryOf(inside, inside.children.filter((c) => !c.step)).sums : [];
@@ -329,9 +332,11 @@ export function createEngine(
     const ringed = new Set(inside?.children.filter((c) => c.issue !== undefined).map((c) => c.key));
     const bodies = given.bodies
       .flatMap((b) => (ringed.has(b.key) ? b.children.filter((c) => c.kind === "session") : [b]))
-      .filter((b) => b.kind !== "pull" && !summed.has(b.key))
-      .map(calm);
-    const next = { ...given, bodies };
+      .filter((b) => b.kind !== "pull" && !summed.has(b.key));
+    raw = bodies;
+    // By what the last frame drew, so that a question that arrives is never red first.
+    calm = tetheredNow(given.mail);
+    const next = { ...given, bodies: bodies.map(hush) };
     const t = performance.now();
     const center = next.center?.key ?? null;
     // A change of view places everyone at once; within a view, arrivals fly in.
@@ -384,6 +389,25 @@ export function createEngine(
     }
     shown = center;
     scene = next;
+  }
+
+  /** The sidebar draws no tethers. */
+  const tetheredNow = (mail: Mail[] = []) => (small ? new Set<string>() : tethered(mail, new Set(targets.map((t) => t.node.key))));
+
+  /** A lead's question shows as its tether, not as red light: on the director, and on a workspace red only for it. */
+  function hush(node: Node): Node {
+    const children = node.children.map(hush);
+    const on = node.hushes ? node.hushes.every((key) => calm.has(key)) : calm.has(node.key);
+    return { ...node, children, ...(on && node.hushed ? { state: node.hushed } : {}) };
+  }
+
+  /** Follows what the last frame drew: a lead or director that appears or leaves changes who is calm. */
+  function rehush() {
+    const next = tetheredNow(scene.mail);
+    if (next.size === calm.size && [...next].every((key) => calm.has(key))) return;
+    calm = next;
+    scene = { ...scene, bodies: raw.map(hush) };
+    for (const b of scene.bodies) orbit.setStatus(b.key, b.state === "working" ? "working" : "idle");
   }
 
   function tagFor(id: string) {
@@ -1455,6 +1479,7 @@ export function createEngine(
     const snap = machine.update(now);
     fitBacking(figure, sim.size);
     drawFrame(sim, figure, now, now, snap, 0, 0, pointerSetup);
+    rehush();
     const orbitFrame = orbit.update(now);
     for (const cue of orbit.takeCues()) {
       if (cue.kind === "receive") sim.receiveAt = now;
@@ -1619,10 +1644,10 @@ export function createEngine(
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
-    // The small view was not designed for it.
-    if (!small && scene.mail) drawPost(overlay, scene.mail, now);
     // Only now, so that they gain a pointer and a name, but no diamonds or light of their own.
     targets.push(...moonTargets);
+    // The small view was not designed for it.
+    if (!small && scene.mail) drawPost(overlay, scene.mail, now);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) point(hit(pointer));
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";

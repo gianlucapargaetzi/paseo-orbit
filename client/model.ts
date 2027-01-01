@@ -145,8 +145,10 @@ export type Node = {
   unread?: boolean;
   /** A director's: the messages and open questions between it and its leads. */
   mail?: Mail;
-  /** Its state without the open questions of its leads, which the orbit shows by themselves. */
+  /** Its state without the open questions of its leads, which a view that draws them can show instead. */
   hushed?: State;
+  /** A workspace's: the directors whose `hushed` its own depends on. */
+  hushes?: string[];
   /** External services it is calling right now, by name. */
   tools?: string[];
   /** The sessions it started that are still at work, by name. */
@@ -337,15 +339,18 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
       // Its sessions all work for a parent elsewhere, so they are shown there.
       if (!inside.length && tabs.has(keyOf(host.serverId, w.id))) continue;
       const children = inside.map((r) => r.node);
+      const state = mostUrgent(
+        children.map((c) => c.state),
+        workspaceState(w.status),
+      );
+      const calm = mostUrgent(children.map((c) => c.hushed ?? c.state), state);
       top.push({
         key: keyOf(host.serverId, w.id),
         name: w.name,
         kind: "workspace",
         project: w.project,
-        state: mostUrgent(
-          children.map((c) => c.state),
-          workspaceState(w.status),
-        ),
+        state,
+        ...(calm === state ? {} : { hushed: calm, hushes: children.filter((c) => c.hushed).map((c) => c.key) }),
         role: null,
         unread: children.some((c) => c.unread),
         machine: host.label,
