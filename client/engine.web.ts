@@ -1,7 +1,7 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
 import { createSky } from "./sky.web";
-import { BURST_MS, dissolves, placed, watchEnds } from "./pulls";
+import { BURST_MS, dissolves, placed, watchEnds, pullColor } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
@@ -385,9 +385,8 @@ export function createEngine(
     return lines.join("\n");
   }
 
-  /** Paseo's own colours: open green, merged purple, closed red. A draft shows as open there too. */
+  /** What a finished one dissolves in: merged purple, closed red. */
   const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
-  const CHECK_COLORS: Record<string, string> = { success: "#3fb950", failure: "#f85149", pending: "#d29922" };
   /** Where the diamonds are drawn now, in canvas units, so that each can be clicked. */
   let pullHits: { left: number; right: number; y: number; url: string }[] = [];
   function pullAt(event: { clientX: number; clientY: number }): string | null {
@@ -400,12 +399,10 @@ export function createEngine(
 
   const see = (pull: Pull, time: number) => seePull(pull, time, settings.keepMerged === "0");
 
-  /** A diamond beside whoever's branch it is: the colour is its state, the dot its checks. */
+  /** A diamond beside whoever's branch it is: the colour is its state and checks. */
   /** `bare` is the radius of the body it circles where space is tight: a smaller diamond, the number away from the figure. */
   function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number, outward?: number, bare?: number) {
-    // Checks matter until it is merged or closed: while open they are its colour.
-    const open = pull.state === "open" || pull.state === "draft";
-    const color = (open ? CHECK_COLORS[pull.checks] : undefined) ?? PULL_COLORS[pull.state] ?? "#3fb950";
+    const color = pullColor(pull);
     const px = x + reach * 0.55 + 8;
     const py = y - reach * 0.55;
     const r = Math.min(7 / view.scale, bare === undefined ? Infinity : bare * BARE.size);
