@@ -1,6 +1,7 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
 import { createSky } from "./sky.web";
+import { seenStates } from "./opened";
 import { BURST_MS, dissolves, placed, watchEnds, pullColor } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
@@ -139,8 +140,8 @@ const MAX_MOONS = 12;
 
 /** Kept across views, so that a message does not fly again in the next one. */
 const post = createPost();
-/** Kept across views, so a merge seen while the sidebar was hidden still bursts. */
-const seePull = watchEnds();
+/** Kept across views and reloads, so a merge made while none was drawing still bursts. */
+const seePull = watchEnds(seenStates);
 /** How long a merged or closed diamond takes to dissolve when its time is up. */
 const FADE_MS = 1600;
 /** What a loose pull request takes up, number included, and how fast it swirls, in pixels. */

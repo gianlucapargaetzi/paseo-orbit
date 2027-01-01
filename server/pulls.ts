@@ -9,6 +9,8 @@ import type { RepoPull } from "../shared/pulls";
 const run = promisify(execFile);
 /** How old a repository's list may get before it is asked again. */
 const FRESH_MS = 30_000;
+/** The same for a list that is known to be behind. */
+const BEHIND_MS = 5_000;
 
 type List = { at: number; value: RepoPull[]; ended: RepoPull[]; asking?: Promise<void> };
 const lists = new Map<string, List>();
@@ -84,7 +86,7 @@ async function ask(repo: string, list: List) {
   list.at = Date.now();
 }
 
-export async function listPulls({ directories }: { directories: string[] }) {
+export async function listPulls({ directories, merged = [] }: { directories: string[]; merged?: string[] }) {
   const checkouts: Record<string, { repo: string; branch: string }> = {};
   const repos = new Set<string>();
   for (const directory of directories)
@@ -98,7 +100,8 @@ export async function listPulls({ directories }: { directories: string[] }) {
     [...repos].map(async (repo) => {
       let list = lists.get(repo);
       if (!list) lists.set(repo, (list = { at: 0, value: [], ended: [] }));
-      if (Date.now() - list.at > FRESH_MS) list.asking ??= ask(repo, list).finally(() => (list!.asking = undefined));
+      const behind = list.value.some((p) => (p.state === "open" || p.state === "draft") && merged.includes(p.url));
+      if (Date.now() - list.at > (behind ? BEHIND_MS : FRESH_MS)) list.asking ??= ask(repo, list).finally(() => (list!.asking = undefined));
       // Only the first answer is waited for; later ones arrive with a following request.
       if (!list.at) await list.asking;
       return list;

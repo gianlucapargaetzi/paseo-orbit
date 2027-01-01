@@ -177,7 +177,11 @@ export function useHostData(screenHost: string): HostsState {
       const found =
         serverId === screenHost
           ? await askPulls
-              .current({ directories: [...new Set(open.map((w) => w.workspaceDirectory).filter(Boolean))] as string[] })
+              .current({
+                directories: [...new Set(open.map((w) => w.workspaceDirectory).filter(Boolean))] as string[],
+                // Paseo knows at once of a merge made with its own button.
+                merged: open.flatMap((w) => (w.githubRuntime?.pullRequest?.isMerged ? [w.githubRuntime.pullRequest.url] : [])),
+              })
               .then(
                 (result) => result,
                 () => null,
