@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachPulls, pullColor } from "../client/pulls.ts";
+import { attachPulls, placed, pullColor } from "../client/pulls.ts";
 import { buildTree, dropDonePulls, dropIdle, onlyActive, workflowSteps } from "../client/model.ts";
 
 const node = (key: string, name: string, extra: any = {}) => ({ key, name, kind: "session", state: "idle", children: [], ...extra }) as any;
@@ -102,4 +102,10 @@ test("one whose issue workflow still runs is not green", () => {
 test("it is green again once the workflow has ended, and beside another issue's workflow", () => {
   for (const subagents of [step(false), workflow(false)]) assert.equal(colorAmong([{ id: "Build #31", subagents }]), GREEN);
   assert.equal(colorAmong([{ id: "maker", created: ["u34"] }, { id: "Build #7", subagents: step(true) }]), GREEN);
+});
+
+test("no open pull request is left out, however many a shape holds", () => {
+  const open = [119, 121, 123, 125, 127].map((n) => pull(n, `feat/${n}`));
+  const merged = { ...pull(130, "feat/done"), state: "merged" };
+  assert.deepEqual(placed([...open, merged]).map((p) => p.number), [127, 125, 123, 121, 119]);
 });

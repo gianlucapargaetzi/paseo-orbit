@@ -73,7 +73,7 @@ async function ask(repo: string, list: List) {
       ({ stdout }) => JSON.parse(stdout) as any[],
     );
   try {
-    const all = latest(await gh(fields, "--state", "open", "--limit", "30"), await gh(fields, "--state", "closed", "--limit", "15"));
+    const all = latest(await gh(fields, "--state", "open", "--limit", "100"), await gh(fields, "--state", "closed", "--limit", "15"));
     // One request, without the checks: enough to know what became of a build's pull request.
     const ended = await gh("number,state,url,headRefName,mergedAt,closedAt", "--state", "closed", "--limit", "100");
     list.ended = ended.map((raw) => toPull(repo, { ...raw, title: "" }));
