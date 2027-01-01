@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { layout, type Memory } from "../client/layout.ts";
 
 const node = (key: string, children: any[] = [], kind = "session") => ({ key, name: key, kind, children }) as any;
-const input = { width: 760, height: 600, robot: 60, textSize: 12, textWidth: (t: string) => t.length * 8, now: 0 };
+const input = { width: 760, height: 600, robot: 60, now: 0 };
 const FRAME = 16;
 
 /** Where `key` is frame by frame as the scene goes from one set of bodies to the next; time stands still, so only rearranging moves it. */

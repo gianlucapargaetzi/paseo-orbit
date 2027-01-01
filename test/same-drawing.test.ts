@@ -35,7 +35,7 @@ test("sessions with the same content are drawn the same way, whichever lead they
   ];
   const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
   // A narrow view: the figure's least size, 200, times the share of it kept free.
-  const out = layout(tree, { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true });
+  const out = layout(tree, { width: 440, height: 600, robot: 52, now: 0 });
   const drawn = (id: string) => ({
     circle: out.runs.some((run) => run.owner === `h:${id}`),
     summarised: out.sums.some((sum) => sum.owner === `h:${id}` && sum.kind === "workflow"),
@@ -50,7 +50,7 @@ test("a workflow of one step is summarised along with the longer ones", () => {
     ...["a", "b", "c", "d", "e", "f"].map((id) => session(id, "lead", null, 3)),
   ];
   const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
-  const out = layout(tree, { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true, summed: { subagents: true, tools: true, workflow: true } });
+  const out = layout(tree, { width: 440, height: 600, robot: 52, now: 0, summed: { subagents: true, tools: true, workflow: true } });
   const summarised = (id: string) => out.sums.some((sum) => sum.owner === `h:${id}` && sum.kind === "workflow");
   assert.equal(summarised("a"), true);
   assert.equal(summarised("first-step"), true);
@@ -68,7 +68,7 @@ test("equal sessions under two leads without a director have the same size", () 
   const tree = buildTree([{ serverId: "h", label: "h", sessions, workspaces: [] }], "h");
   for (const on of [false, true]) {
     const summed = { subagents: on, tools: on, workflow: on };
-    const { spots } = layout(tree, { width: 440, height: 600, robot: 52, textSize: 10, textWidth: (text) => text.length * 8, now: 0, compact: true, summed });
+    const { spots } = layout(tree, { width: 440, height: 600, robot: 52, now: 0, summed });
     assert.equal(spots.get("h:build-28")!.r, spots.get("h:build-78")!.r, `summed ${on}`);
   }
 });

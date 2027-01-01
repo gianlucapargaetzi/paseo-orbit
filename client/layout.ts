@@ -12,7 +12,6 @@ const SIZE = { lead: 23, child: 15, single: 21, step: 6 };
 /** Places on a workflow's circle, and how many subagents and tasks are shown. */
 const PLACES = 12;
 const MAX_RUNS = 3;
-const TITLE_CHARS = 16;
 /** A summarised agent on its build's ring, as a part of a step. */
 export const DOT = 0.45;
 /** Room between a disc and the edge, for a shape that grows while it flashes. */
@@ -29,15 +28,12 @@ type Kind = "tools" | "tasks" | "subagents" | "workflow";
 export type Summed = { subagents: boolean; tools: boolean; workflow: boolean };
 /** A symbol's radius on a 500 high view. */
 const SUM = 9;
-/** A title spans at most this many radians. */
-const TITLE_ARC = 3.4;
 /** How slowly shapes rearrange, in ms: most of the way after half a second, all but there after one and a half. */
 const GLIDE_MS = 200;
 
 export type Placed = { key: string; node: Node; x: number; y: number; r: number; depth: number };
 export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; steps: (Placed & { angle: number })[] };
-export type Title = { key: string; node: Node; text: string; x: number; y: number; radius: number };
-export type Layout = { spots: Map<string, Placed>; runs: Run[]; builds: BuildRing[]; titles: Title[]; sums: Sum[]; sizes: Map<string, Size> };
+export type Layout = { spots: Map<string, Placed>; runs: Run[]; builds: BuildRing[]; sums: Sum[]; sizes: Map<string, Size> };
 /** A lead's build of one issue: its newest session, and the workflow agents of every attempt. */
 export type Build = { issue: number; node: Node; agents: Node[]; attempts: Node[]; members: Node[] };
 /** What rides on a build's ring beside its agents: in full a place each, else symbols. */
@@ -81,11 +77,7 @@ export type Input = {
   height: number;
   /** Radius kept free for the figure. */
   robot: number;
-  textSize: number;
-  textWidth(text: string): number;
   now: number;
-  /** Too narrow to keep a ring free for titles: they lie over what passes. */
-  compact?: boolean;
   /** Above 1 shapes are drawn larger, and may reach the edge, where the view fades them. */
   grow?: number;
   /** Below 1 sessions are drawn smaller in the same places, which leaves what circles them more air. */
@@ -120,7 +112,6 @@ type Shape = {
   orbit: number;
   /** How far the body sits from the middle of its disc: an only child takes the other side. */
   shift: number;
-  title?: { text: string; radius: number };
   bare: boolean;
   /** The disc it needs, everything that circles it included. */
   r: number;
@@ -276,9 +267,6 @@ function spring(s: Spring, to: number, ms: number) {
   return s.x;
 }
 
-export const titleText = (name: string) =>
-  (name.length > TITLE_CHARS ? `${name.slice(0, TITLE_CHARS - 1).trimEnd()}…` : name).toUpperCase();
-
 const isGroup = (node: Node) => node.kind === "session" || node.kind === "workspace";
 
 /** The sessions that are shapes round a node: not its builds, but what those started themselves. */
@@ -288,13 +276,13 @@ const sessionsOf = (node: Node) =>
 /** The radius of an agent on a build's ring, at `u` to a unit. */
 const agentRadius = (u: number, summed: Summed | undefined) => u * SIZE.step * (summed?.workflow ? DOT : 1);
 
-/** Sizes in final units for a scale of `k`; the title keeps its size whatever `k` is. */
+/** Sizes in final units for a scale of `k`. */
 function measure(node: Node, depth: number, unit: number, k: number, input: Input, bare: boolean): Shape {
   const u = unit * k;
   // A workspace is no session: what is in it stands for itself.
   const inside = node.kind === "workspace" ? node.children.filter(isGroup) : [];
   if (inside.length === 1) return measure(inside[0]!, depth, unit, k, input, bare);
-  if (inside.length) return couple(node, inside.map((child) => measure(child, depth, unit, k, input, bare)), u, input, bare);
+  if (inside.length) return couple(node, inside.map((child) => measure(child, depth, unit, k, input, bare)), u, bare);
   const kids = sessionsOf(node).map((child) => measure(child, depth + 1, unit, k, input, bare));
   const issues = buildsOf(node);
   const lead = depth === 0 && (kids.length > 0 || issues.length > 0);
@@ -336,13 +324,10 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
 }
 
 /** Sessions of one workspace, round a point with nothing on it. */
-function couple(node: Node, kids: Shape[], u: number, input: Input, bare: boolean): Shape {
+function couple(node: Node, kids: Shape[], u: number, bare: boolean): Shape {
   const widest = Math.max(...kids.map((kid) => kid.r));
   const orbit = (widest + u) / Math.sin(Math.PI / kids.length);
-  const text = titleText(node.name);
-  const radius = Math.max(orbit + widest + 4 * u, input.textWidth(text) / TITLE_ARC);
-  const r = input.compact ? orbit + widest : radius + input.textSize * 0.8 + 1;
-  return { node, own: 0, leaves: [], sums: [], leafRing: 0, runs: [], builds: [], kids, orbit, shift: 0, title: { text, radius }, bare, r };
+  return { node, own: 0, leaves: [], sums: [], leafRing: 0, runs: [], builds: [], kids, orbit, shift: 0, bare, r: orbit + widest };
 }
 
 /**
@@ -376,7 +361,7 @@ function fit(bodies: readonly Node[], input: Input) {
 }
 
 export function layout(bodies: readonly Node[], input: Input): Layout {
-  const out: Layout = { spots: new Map(), runs: [], builds: [], titles: [], sums: [], sizes: new Map() };
+  const out: Layout = { spots: new Map(), runs: [], builds: [], sums: [], sizes: new Map() };
   if (!bodies.length) return out;
   const target = fit(bodies, input);
   const { now, elapsed } = input;
@@ -465,7 +450,6 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     }
     for (const { build, riders, marks, radius } of shape.builds)
       out.builds.push(buildRing(build, riders, marks, shape.node.key, x, y, radius, !input.summed?.workflow, now));
-    if (shape.title) out.titles.push({ key: shape.node.key, node: shape.node, ...shape.title, x, y });
     shape.kids.forEach((kid, i) => {
       const a = shape.shift ? along : now / 9000 + (i / shape.kids.length) * TAU + base;
       put(kid, { x, y }, Math.cos(a) * shape.orbit, Math.sin(a) * shape.orbit, a, base, k);

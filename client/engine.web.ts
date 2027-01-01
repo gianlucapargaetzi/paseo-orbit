@@ -994,18 +994,12 @@ export function createEngine(
   /** Where the layout puts every shape, or nothing when this view keeps fixed seats or clusters. */
   function arrange(time: number, elapsed: number): Layout | null {
     if (machines.length > 1 || (scene.center && scene.bodies.some((b) => b.step))) return null;
-    const textSize = (small ? 10 : 12) / view.scale;
-    const ruler = over.getContext("2d");
-    ruler.font = `600 ${textSize}px system-ui`;
     return layout(scene.bodies, {
       width: view.width / view.scale,
       height: view.height / view.scale,
       robot: hubReach(),
-      textSize,
-      compact: view.width < NARROW_WIDTH,
       grow: small ? SMALL_GROW : 1,
       trim: small ? SMALL_TRIM : 1,
-      textWidth: (text) => ruler.measureText(text).width + text.length,
       now: time,
       memory,
       summed: toggles(),
@@ -1235,38 +1229,6 @@ export function createEngine(
       });
     }
     fresh = false;
-  }
-
-  /** A lead's name, curved close over it. */
-  function drawTitles(ctx: any, plan: Layout) {
-    const textSize = (small ? 10 : 12) / view.scale;
-    const middle = middleOf();
-    ctx.save();
-    ctx.font = `600 ${textSize}px system-ui`;
-    ctx.textAlign = "center";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "#05070d";
-    for (const title of plan.titles) {
-      const { node } = title;
-      const tint = tintOf(node);
-      ctx.fillStyle = tint ? `rgb(${tint.join(",")})` : holds(node, here) ? "#ffffff" : "#ffc79a";
-      ctx.globalAlpha = node.state === "inactive" ? 0.45 : 1;
-      const total = ctx.measureText(title.text).width + title.text.length;
-      let angle = -Math.PI / 2 - total / title.radius / 2;
-      for (const letter of title.text) {
-        const half = (ctx.measureText(letter).width + 1) / title.radius / 2;
-        angle += half;
-        ctx.save();
-        ctx.translate(middle.x + title.x + Math.cos(angle) * title.radius, middle.y + title.y + Math.sin(angle) * title.radius);
-        ctx.rotate(angle + Math.PI / 2);
-        ctx.strokeText(letter, 0, 0);
-        ctx.fillText(letter, 0, 0);
-        ctx.restore();
-        angle += half;
-      }
-    }
-    ctx.restore();
   }
 
   /** The sessions `drawMoons` placed in this frame, for the pointer to land on. */
@@ -1545,10 +1507,7 @@ export function createEngine(
     // The layout draws its own circles.
     if (!plan) for (const run of circled) drawCircle(run.x, run.y, run.radius, 1);
     arriving.clear();
-    if (plan) {
-      drawArranged(plan, now);
-      drawTitles(overlay, plan);
-    }
+    if (plan) drawArranged(plan, now);
     const middle = { x: view.width / 2 / view.scale, y: full.height / 2 / view.scale };
     if (machines.length > 1) {
       overlay.fillStyle = "#8b95ab";
