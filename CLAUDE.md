@@ -12,4 +12,4 @@ npm test
 npm run typecheck
 ```
 
-`client/vendor/` is generated, never edited: after changing the drawing, run `npm run frame`.
+`client/vendor/` is generated, never edited: after changing the drawing, run `npm run frame` (`frame.js`); `scene.js` comes from `npm run vendor` (`README.md`, "Develop").
