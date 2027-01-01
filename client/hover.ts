@@ -21,6 +21,6 @@ export function details(node: Node, show: OrbitSettings, now = Date.now()): stri
   if (show.hoverAge && info.createdAt) lines.push(`started ${ago(info.createdAt, now)} ago`);
   if (show.hoverLastMessage && info.lastUserAt) lines.push(`your last message ${ago(info.lastUserAt, now)} ago`);
   if (show.hoverCost && info.cost) lines.push(`$${info.cost.toFixed(2)}`);
-  for (const pull of node.pulls ?? []) lines.push(`PR #${pull.number ?? "?"} ${pull.state} · checks ${pull.checks}`);
+  for (const pull of node.pulls ?? []) lines.push(`PR #${pull.number ?? "?"} ${pull.state} · checks ${pull.checks}${pull.building ? " · workflow running" : ""}`);
   return lines;
 }
