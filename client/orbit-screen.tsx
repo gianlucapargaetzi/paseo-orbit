@@ -16,7 +16,6 @@ import {
   pathTo,
   seenWorking,
   type Target,
-  viewPath,
 } from "./model";
 import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
@@ -84,7 +83,7 @@ function Orbit({
     [all, settings.hideIdle, settings.keepMerged],
   );
   const tree = useMemo(() => (showInactive ? fresh : onlyActive(fresh)), [fresh, showInactive]);
-  const path = viewPath(tree, focus);
+  const path = pathTo(tree, focus ?? null);
   const center = path[path.length - 1] ?? null;
   // Today's constellation, counted from the whole tree like in the sidebar.
   const stars = useMemo(() => starsToday(buildTree(hosts, screenHost)), [hosts, screenHost]);
@@ -179,8 +178,7 @@ function Orbit({
             key={node.key}
             title={node.name}
             active={node === center}
-            // A director is never looked inside, so its entry opens it.
-            onPress={() => (node.role === "director" ? open(node) : setFocus(node.key))}
+            onPress={() => setFocus(node.key)}
           />
         ))}
         {center ? <Chip title="Open ↗" onPress={() => open(center)} /> : null}

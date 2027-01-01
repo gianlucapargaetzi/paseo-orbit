@@ -9,7 +9,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
-import { atWork, hasSteps, hasBuilds, lineBetween, looksInside, type Node, type Pull, type State } from "./model";
+import { atWork, hasSteps, hasBuilds, looksInside, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -906,21 +906,6 @@ export function createEngine(
     ctx.restore();
   }
 
-  /** From a director to one of its leads: a solid line, faint, so it reads as a tie and not as work. */
-  function drawTie(ctx: any, fromX: number, fromY: number, toX: number, toY: number) {
-    const cx = view.width / 2 / view.scale;
-    const cy = full.height / 2 / view.scale;
-    ctx.save();
-    ctx.strokeStyle = "#7fdcff";
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(cx + fromX, cy + fromY);
-    ctx.lineTo(cx + toX, cy + toY);
-    ctx.stroke();
-    ctx.restore();
-  }
-
   /** A shape that is not one of the orbit's bodies: it circles one. */
   function drawSmall(node: Node, x: number, y: number, depth: number, size: number, i: number, time: number) {
     const shape = {
@@ -1151,10 +1136,8 @@ export function createEngine(
   function drawArranged(plan: Layout, time: number) {
     const middle = middleOf();
     for (const { from, to } of plan.links) {
-      const kind = lineBetween(from.node, to.node);
-      if (kind === "wait") drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
-      else if (kind === "tie") drawTie(far.getContext("2d"), from.x, from.y, to.x, to.y);
-      else if (kind === "faint") {
+      if (atWork(to.node)) drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
+      else {
         const ctx = far.getContext("2d");
         ctx.save();
         ctx.strokeStyle = "#7fdcff";
@@ -1302,9 +1285,7 @@ export function createEngine(
         y = Math.max(-halfH, Math.min(halfH, y));
       }
       const depth = (Math.sin(angle) + 1) / 2;
-      const kind = lineBetween(node, moon);
-      if (kind === "wait") drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
-      else if (kind === "tie") drawTie(far.getContext("2d"), cm.x, cm.y, x, y);
+      if (atWork(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
       drawSmall(moon, x, y, depth, size, i, time);
       const solid = size / SIZE_PER_RADIUS;
       if (moon.kind === "session") moonTargets.push({ node: moon, x, y, reach: solid * 1.4, solid });

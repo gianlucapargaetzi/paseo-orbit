@@ -2,9 +2,9 @@ import { serviceOf } from "../client/tools.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { details } from "../client/hover.ts";
-import { shownMoons } from "../client/layout.ts";
+import { layout, shownMoons } from "../client/layout.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
-import { buildTree, dropFinished, type HostData, dropIdle, lineBetween, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, viewPath, withNeedingYou } from "../client/model.ts";
+import { buildTree, dropFinished, type HostData, dropIdle, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, withNeedingYou } from "../client/model.ts";
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   id,
@@ -274,7 +274,7 @@ test("only a project lead gets rings", () => {
   assert.equal(alone!.issue, undefined);
 });
 
-// A director is a session in the orbit: its leads circle it, not the figure.
+// A director and its project leads are sessions in the orbit like any other, with no tie between them.
 const company = (over: { leads?: Partial<Session>[]; others?: Session[] } = {}) => {
   const leads = over.leads ?? [{ id: "l1" }, { id: "l2" }];
   const sessions = [
@@ -286,81 +286,53 @@ const company = (over: { leads?: Partial<Session>[]; others?: Session[] } = {}) 
   for (const lead of leads) names[lead.id!] = `L${lead.id!.slice(1)}`;
   return buildTree([host("a", sessions, names)], "a");
 };
-const director = (tree: ReturnType<typeof buildTree>) => tree.find((n) => n.role === "director")!;
-const tied = (tree: ReturnType<typeof buildTree>) =>
-  director(tree).children.filter((c) => lineBetween(director(tree), c)).map((c) => c.name).sort();
+const named = (tree: ReturnType<typeof buildTree>, name: string) => tree.find((n) => n.name === name)!;
 
-test("the screen opens on everything, with the director a session that its leads circle", () => {
+test("the director and its project leads orbit the centre independently", () => {
   const tree = company();
-  assert.deepEqual(viewPath(tree, undefined), []);
-  assert.deepEqual(tree.map((n) => n.name).sort(), ["Director", "O1", "O2"]);
-  assert.deepEqual(director(tree).children.map((c) => c.name).sort(), ["L1", "L2"]);
-  assert.deepEqual(tied(tree), ["L1", "L2"]);
+  assert.deepEqual(tree.map((n) => n.name).sort(), ["Director", "L1", "L2", "O1", "O2"]);
+  assert.deepEqual(named(tree, "Director").children, []);
+  // Lines are drawn along the layout's links only.
+  const out = layout(tree, { width: 760, height: 600, robot: 60, textSize: 10, textWidth: (text) => text.length * 8, now: 0 });
+  assert.deepEqual(out.links, []);
 });
 
-test("the director is never the figure, so its leads never circle that", () => {
-  const tree = company();
-  assert.deepEqual(viewPath(tree, director(tree).key), []);
-  assert.equal(looksInside(director(tree)), false);
-  assert.deepEqual(viewPath(tree, "a:l1").map((n) => n.name), ["Director", "L1"]);
-  assert.equal(looksInside(tree.find((n) => n.name === "O1")!), false);
+test("a director that works for nobody's lead does not wait for them", () => {
+  const director = named(company({ leads: [{ id: "l1", status: "running" }] }), "Director");
+  assert.equal(director.state, "idle");
+  assert.equal(director.waitingFor, undefined);
 });
 
-test("a lead with builds is looked inside as before, and each build stays under its own lead", () => {
-  const tree = company({ others: [session("b1", { parentId: "l1", parentHost: "a" }), session("b2", { parentId: "l2", parentHost: "a" })] });
-  const [one, two] = ["L1", "L2"].map((name) => director(tree).children.find((c) => c.name === name));
-  assert.deepEqual(one!.children.map((c) => c.key), ["a:b1"]);
-  assert.deepEqual(two!.children.map((c) => c.key), ["a:b2"]);
-  assert.equal(looksInside(one!), true);
+test("each lead's builds keep circling their lead", () => {
+  const by = (id: string, lead: string, title: string) => session(id, { title, parentId: lead, parentHost: "a" });
+  const tree = company({ others: [by("b1", "l1", "Build #1"), by("b2", "l2", "Build #2")] });
+  const [one, two] = ["L1", "L2"].map((name) => named(tree, name));
+  assert.deepEqual(one!.children.map((c) => [c.key, c.issue]), [["a:b1", 1]]);
+  assert.deepEqual(two!.children.map((c) => [c.key, c.issue]), [["a:b2", 2]]);
 });
 
-test("a director without leads has no line", () => {
-  const tree = company({ leads: [] });
-  assert.deepEqual(director(tree).children, []);
-  assert.deepEqual(tree.map((n) => n.name).sort(), ["Director", "O1", "O2"]);
+test("the director is treated like any other session", () => {
+  const tree = company({ others: [session("x", { parentId: "d", parentHost: "a" })] });
+  const director = named(tree, "Director");
+  assert.equal(looksInside(director), true);
+  assert.deepEqual(pathTo(tree, director.key), [director]);
 });
 
-test("a lead that ends loses its line but stays", () => {
-  const tree = company({ leads: [{ id: "l1", status: "closed" }, { id: "l2" }] });
-  assert.deepEqual(tied(tree), ["L2"]);
-  assert.ok(pathTo(tree, "a:l1").length);
-});
-
-test("a lead on a host that is not reachable gets no line and no error", () => {
+test("a lead on a host that is not reachable is shown as before", () => {
   const data = host("a", [session("d", { role: "director" })], { d: "Director" });
   const lost = session("l9", { role: "project-lead", parentId: "d", parentHost: "c" });
   const tree = buildTree([data, host("b", [lost], { l9: "Lost" })], "a");
-  assert.ok(tree.some((n) => n.name === "Lost"), "a lead whose parent host is not listed is shown at the top");
-  assert.deepEqual(director(tree).children, []);
-});
-
-test("from a director a line goes only to a lead, or to whom it waits for", () => {
-  const from = (over: Partial<Session>) => {
-    const tree = company({ leads: [{ id: "l1", ...over }] });
-    return lineBetween(director(tree), director(tree).children[0]!);
-  };
-  assert.equal(from({}), "tie");
-  assert.equal(from({ status: "running" }), "wait");
-  assert.equal(from({ role: null }), null);
-});
-
-test("between other sessions the line is as before", () => {
-  const tree = company({ others: [session("b1", { parentId: "l1", parentHost: "a" })] });
-  const lead = director(tree).children.find((c) => c.name === "L1")!;
-  assert.equal(lineBetween(lead, lead.children[0]!), "faint");
+  assert.deepEqual(tree.map((n) => n.name).sort(), ["Director", "Lost"]);
 });
 
 // Labels as Paseo reports them on a lead that an agent attached to its director.
-test("a lead is attached by its orbit.parent labels, and shown unattached without them", () => {
+test("a lead attached by its orbit.parent labels still orbits on its own, with the labels read", () => {
   const boss = session("d", readLabels({ "orbit.role": "director" }));
-  const attached = { "orbit.role": "project-lead", "orbit.parent-agent-id": "d", "orbit.parent-server-id": "a" };
-  const treeWith = (labels: Record<string, string>) =>
-    buildTree([host("a", [boss], { d: "Director" }), host("b", [session("l", readLabels(labels))], { l: "Lead" })], "a");
-  const tree = treeWith(attached);
-  assert.deepEqual(tied(tree), ["Lead"]);
-  const loose = treeWith({ "orbit.role": "project-lead" });
-  assert.deepEqual(tied(loose), []);
-  assert.deepEqual(loose.map((n) => n.name).sort(), ["Director", "Lead"]);
+  const read = readLabels({ "orbit.role": "project-lead", "orbit.parent-agent-id": "d", "orbit.parent-server-id": "a" });
+  assert.deepEqual(read, { parentId: "d", parentHost: "a", role: "project-lead" });
+  const tree = buildTree([host("a", [boss], { d: "Director" }), host("b", [session("l", read)], { l: "Lead" })], "a");
+  assert.deepEqual(tree.map((n) => n.name).sort(), ["Director", "Lead"]);
+  assert.deepEqual(named(tree, "Director").children, []);
 });
 
 test("Paseo's own parent labels come before the orbit's", () => {
@@ -370,7 +342,7 @@ test("Paseo's own parent labels come before the orbit's", () => {
 
 const keys = (nodes: ReturnType<typeof buildTree>): string[] => nodes.flatMap((n) => [n.key, ...keys(n.children)]);
 
-test("a waiting or failed build under a lead under the director is in the sidebar once", () => {
+test("a waiting or failed build under a lead is in the sidebar once", () => {
   for (const over of [{ waiting: true }, { status: "error" }]) {
     const tree = company({
       leads: [{ id: "l1" }],
@@ -387,7 +359,7 @@ test("who needs you and was left out is added to the sidebar, with what is under
     leads: [{ id: "l1", waiting: true }],
     others: [session("b", { parentId: "l1", parentHost: "a", waiting: true }), session("o1")],
   });
-  const bodies = withNeedingYou(all.filter((n) => n.role !== "director"), all);
+  const bodies = withNeedingYou(all.filter((n) => n.role !== "director" && n.name !== "L1"), all);
   assert.deepEqual(bodies.map((n) => n.name), ["O1", "O2", "L1"]);
   assert.equal(keys(bodies).filter((key) => key === "a:b").length, 1);
 });
