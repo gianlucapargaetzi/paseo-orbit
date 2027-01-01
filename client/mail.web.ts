@@ -1,6 +1,6 @@
 // The director's and leads' messages and open questions in the orbit: moons, dust and a tether,
 // as in the mock-up the user chose (issue #38). All in CSS pixels; `./mail` says what runs when.
-import { ARRIVE_MS, type Shows, TRAVEL_MS } from "./mail";
+import { ARRIVE_MS, FLASH_MS, type Shows, TRAVEL_MS } from "./mail.ts";
 
 // ---- drawing helpers ----
 type P = { x: number; y: number; r: number };
@@ -134,6 +134,14 @@ function dust(ctx: any, b: P, c: string, k: number) {
     if (i % 5 === 0) glow(ctx, p.x, p.y, r * 5, c, 0.5 * al);
   }
 }
+// ---- a message has arrived: a short flash and one ring at the lead ----
+function flash(ctx: any, b: P, c: string, k: number) {
+  const fade = (1 - k) ** 2;
+  glow(ctx, b.x, b.y, b.r + 26, c, 0.75 * fade);
+  glow(ctx, b.x, b.y, b.r, "255,255,255", 0.5 * fade);
+  ctx.strokeStyle = rgb(c, 0.9 * (1 - k)); ctx.lineWidth = 0.5 + 2 * (1 - k);
+  ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.6 + 34 * out3(k), 0, TAU); ctx.stroke();
+}
 // ---- the tether: one line, grown behind the moons ----
 /** The line from the lead (0) up to `to`, and one slow light on it. */
 function tether(ctx: any, path: Path, c: string, t: number, to: number) {
@@ -185,12 +193,15 @@ export function drawMail(ctx: any, shows: Shows, bodies: ReadonlyMap<string, Bod
     // While the moons fly, the line reaches as far as they have come.
     if (line) tether(ctx, line, color, now / 1000, age < TRAVEL_MS ? along(age / TRAVEL_MS) : 1);
   }
-  for (const { from, to, color, age } of shows.flights) {
+  for (const { from, to, color, age, message } of shows.flights) {
     const line = path(from, to);
     if (!line) continue;
     ctx.save();
     if (age < TRAVEL_MS) moons(ctx, line, age / TRAVEL_MS, color);
-    else dust(ctx, bodies.get(to)!, color, (age - TRAVEL_MS) / ARRIVE_MS);
+    else {
+      dust(ctx, bodies.get(to)!, color, (age - TRAVEL_MS) / ARRIVE_MS);
+      if (message && age - TRAVEL_MS < FLASH_MS) flash(ctx, bodies.get(to)!, color, (age - TRAVEL_MS) / FLASH_MS);
+    }
     ctx.restore();
   }
   for (const { lead, director, color, k } of shows.dissolves) {

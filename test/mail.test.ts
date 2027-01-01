@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ARRIVE_MS, createPost, DISSOLVE_MS, mailOf, sentBy, TRAVEL_MS } from "../client/mail.ts";
+import { drawMail } from "../client/mail.web.ts";
 import { buildTree, pathTo, type Session } from "../client/model.ts";
 
 const call = (over: object = {}) => ({
@@ -180,4 +181,40 @@ test("an answer given while the view was away sends nothing back", () => {
   const post = createPost();
   post(to(["a"]), 0);
   assert.equal(post(to([], ["1", "a"]), 10_000).flights.length, 0);
+});
+
+/** The rings drawn: circles that are stroked. */
+function rings(age: number, message: boolean) {
+  const drawn: { x: number; y: number }[] = [];
+  let arc: { x: number; y: number } | null = null;
+  const ctx: any = new Proxy(
+    {
+      createRadialGradient: () => ({ addColorStop() {} }),
+      beginPath: () => (arc = null),
+      arc: (x: number, y: number) => (arc = { x, y }),
+      stroke: () => arc && drawn.push(arc),
+    } as any,
+    { get: (own, key) => own[key] ?? (() => {}) },
+  );
+  const bodies = new Map([["d", { x: 100, y: 100, r: 20 }], ["l", { x: 300, y: 200, r: 20 }]]);
+  const flights = [{ from: "d", to: "l", color: "1,2,3", age, message }];
+  drawMail(ctx, { flights, tethers: [], dissolves: [] }, bodies, { x: 200, y: 150 }, 600, 0);
+  return drawn;
+}
+
+test("a message flashes a ring at the lead as it arrives, and only then", () => {
+  assert.deepEqual(rings(TRAVEL_MS + 100, true), [{ x: 300, y: 200 }]);
+  assert.deepEqual(rings(TRAVEL_MS - 100, true), []);
+  assert.deepEqual(rings(TRAVEL_MS + ARRIVE_MS - 100, true), []);
+  // A question on its way to the director arrives without one.
+  assert.deepEqual(rings(TRAVEL_MS + 100, false), []);
+});
+
+test("only the director's message is marked as one, not a question", () => {
+  const mail = { from: "d", asking: [{ to: "l", color: "c" }], sent: [] };
+  const post = createPost();
+  post([{ from: "d", asking: [], sent: [] }], 0);
+  assert.deepEqual(post([mail], 100).flights.map((f) => !!f.message), [false]);
+  const other = createPost();
+  assert.deepEqual(other([{ from: "d", asking: [], sent: [{ id: "1", to: "l", color: "c", at: 0 }] }], 0).flights.map((f) => f.message), [true]);
 });
