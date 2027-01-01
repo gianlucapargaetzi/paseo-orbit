@@ -3,6 +3,8 @@
 
 export const TRAVEL_MS = 3960;
 export const ARRIVE_MS = 2111;
+/** How long a message's arrival lights up the lead. */
+export const FLASH_MS = 900;
 export const DISSOLVE_MS = 2600;
 /** A message read from history older than this was not just sent. */
 export const FRESH_MS = 15_000;
@@ -66,8 +68,8 @@ export function mailOf(nodes: readonly { mail?: Mail; children: any[] }[]): Mail
 
 type Line = { lead: string; director: string; color: string; t0: number; passedOn?: boolean };
 export type Shows = {
-  /** Moons on the way for `TRAVEL_MS`, then dust at `to`. */
-  flights: { from: string; to: string; color: string; age: number }[];
+  /** Moons on the way for `TRAVEL_MS`, then dust at `to`; a director's `message` also flashes there. */
+  flights: { from: string; to: string; color: string; age: number; message?: boolean }[];
   /** One per lead with an open question; it grows until `TRAVEL_MS`. */
   tethers: { lead: string; director: string; color: string; age: number }[];
   dissolves: { lead: string; director: string; color: string; k: number }[];
@@ -129,7 +131,7 @@ export function createPost(): (mail: readonly Mail[], now: number) => Shows {
     const asked = [...open.values()].map(({ lead, director, color, t0 }) => ({ lead, director, color, age: now - t0 }));
     return {
       flights: [
-        ...flying.map(({ from, to, color, t0 }) => ({ from, to, color, age: now - t0 })),
+        ...flying.map(({ from, to, color, t0 }) => ({ from, to, color, age: now - t0, message: true })),
         ...asked.filter((a) => a.age < TRAVEL_MS + ARRIVE_MS).map((a) => ({ from: a.lead, to: a.director, color: a.color, age: a.age })),
       ],
       tethers: asked,
