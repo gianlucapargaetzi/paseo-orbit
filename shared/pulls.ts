@@ -22,7 +22,8 @@ export type RepoPull = z.infer<typeof pull>;
  */
 export const pullsRpc = defineRpc({
   name: "pulls.list",
-  input: z.object({ directories: z.array(z.string()) }),
+  /** `merged`: addresses of those the app knows to be merged, so an older list is not relied on. */
+  input: z.object({ directories: z.array(z.string()), merged: z.array(z.string()).optional() }),
   output: z.object({
     pulls: z.array(pull),
     /** The latest merged and closed ones, however old: no titles or checks. */

@@ -118,9 +118,10 @@ export const BURST_MS = 1800;
  * Watches pull requests end. `see` says whether to draw one now, and since when its merge bursts.
  * With `instant`, a merged one goes once the burst is over, a closed one right away; what was
  * never seen open does not show at all. The view dissolves whatever stops being drawn.
+ * `states` is what each was last seen as; kept on the device, a merge made while nothing was
+ * loaded still bursts.
  */
-export function watchEnds() {
-  const states = new Map<string, string>();
+export function watchEnds(states: { get(key: string): string | undefined; set(key: string, state: string): unknown } = new Map()) {
   const ends = new Map<string, { burst: number; until: number }>();
   return function see(pull: { url?: string; number?: number; state: string }, time: number, instant: boolean) {
     const key = pull.url ?? String(pull.number);
