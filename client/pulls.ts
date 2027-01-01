@@ -28,21 +28,29 @@ export function attachPulls(
   };
   tree.forEach(walk);
   const own: Node[] = [];
+  // A workspace's sessions run for it.
+  const busy = (node: Node) => node.building || (node.kind === "workspace" && node.children.some((c) => c.building));
   const holder = (pull: RepoPull) => {
     const project = nameOf(pull.repo);
     const issue = /(?:^|\/)(\d+)-/.exec(pull.branch)?.[1];
     const named = new RegExp(`^(PR #${pull.number}\\b${issue ? `|(Build )?#${issue}\\b` : ""})`);
     // A build works on a fix on `wip/`, next to the branch the pull request is from.
     const wip = pull.branch.replace(/^(feat|fix)\/(?=\d+-)/, "wip/");
-    const found =
-      nodes.find((node) => node.created?.includes(pull.url)) ??
-      nodes.find((node) => {
+    const rules: ((node: Node) => unknown)[] = [
+      (node) => node.created?.includes(pull.url),
+      (node) => {
         const at = checkouts.get(node.place ?? node.key);
         return at?.repo === pull.repo && [pull.branch, wip].includes(at.branch) && !["main", "master"].includes(at.branch);
-      }) ?? nodes.find((node) => node.project === project && (named.test(node.name) || String(node.issue) === issue));
+      },
+      (node) => node.project === project && (named.test(node.name) || String(node.issue) === issue),
+    ];
+    let found: Node | undefined;
+    for (const rule of rules) found ??= nodes.find(rule);
+    // The build may run elsewhere than in the session that holds the pull request.
+    const shown = nodes.some((node) => busy(node) && rules.some((rule) => rule(node))) ? { ...pull, building: true } : pull;
     // A workspace with one session is drawn as that session.
     const sessions = found?.kind === "workspace" ? found.children.filter((c) => c.kind === "session") : [];
-    return { project, target: sessions.length === 1 ? sessions[0]! : found };
+    return { project, shown, target: sessions.length === 1 ? sessions[0]! : found };
   };
   const listed = new Set(pulls.map((pull) => pull.url));
   for (const pull of ended) {
@@ -50,8 +58,8 @@ export function attachPulls(
     if (target) target.past = [...(target.past ?? []), pull];
   }
   for (const pull of pulls) {
-    const { project, target } = holder(pull);
-    if (target) target.pulls = [...(target.pulls ?? []), pull];
+    const { project, shown, target } = holder(pull);
+    if (target) target.pulls = [...(target.pulls ?? []), shown];
     else
       own.push({
         key: `pull:${pull.url}`,
@@ -60,13 +68,24 @@ export function attachPulls(
         state: "inactive",
         role: null,
         project,
-        pulls: [pull],
+        pulls: [shown],
         host: null,
         open: { serverId: screenHost },
         children: [],
       });
   }
   return [...tree, ...own];
+}
+
+/**
+ * Green reads as ready to merge: a draft is grey instead, and one whose issue's workflow still
+ * runs is orange, as with running checks. Failed checks stay red.
+ */
+export function pullColor({ state, checks, building }: { state: string; checks: string; building?: boolean }): string {
+  if (state === "merged") return "#a371f7";
+  if (state === "closed" || checks === "failure") return "#f85149";
+  if (building || checks === "pending") return "#d29922";
+  return state === "draft" ? "#8b949e" : "#3fb950";
 }
 
 /** How many diamonds a shape shows. */

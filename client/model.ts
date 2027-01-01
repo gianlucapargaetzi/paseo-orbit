@@ -14,6 +14,15 @@ export const LINK_LABEL = "orbit.parent-agent-id";
 export const LINK_HOST_LABEL = "orbit.parent-server-id";
 /** Set on an agent to place it in the company: director, project-lead, issue-lead, engineer. */
 export const ROLE_LABEL = "orbit.role";
+
+/** Where a session hangs in the tree and what it is there, read from its labels. */
+export function readLabels(labels: Record<string, string> | null | undefined): Pick<Session, "parentId" | "parentHost" | "role"> {
+  return {
+    parentId: labels?.[PARENT_LABEL] ?? labels?.[LINK_LABEL] ?? null,
+    parentHost: labels?.[PARENT_HOST_LABEL] ?? labels?.[LINK_HOST_LABEL] ?? null,
+    role: labels?.[ROLE_LABEL] ?? null,
+  };
+}
 /** Roles whose title is always written over their session, with or without sessions under it. */
 const ROLE_TITLE: Record<string, string> = { director: "director", "project-lead": "project lead" };
 
@@ -75,7 +84,8 @@ export function workflowSteps(metadata: unknown, status: string): Session["subag
       : [],
   );
 }
-export type Pull = { number?: number; title: string; checks: string; state: string; url?: string; doneAt?: number };
+/** `building`: a workflow for it still runs. */
+export type Pull = { number?: number; title: string; checks: string; state: string; url?: string; doneAt?: number; building?: boolean };
 /** `generic`: the name is only the project folder's, so a session title says more. */
 export type Workspace = { id: string; name: string; status: string; generic?: boolean; project?: string; checkout?: Checkout };
 export type HostData = {
@@ -99,6 +109,8 @@ export type Node = {
   /** A build whose pull request is open: it stays however quiet it is. */
   held?: boolean;
   created?: string[];
+  /** A session with a workflow run that has not ended. */
+  building?: boolean;
   /** The name of the host it runs on, the screen's own included. */
   machine?: string;
   name: string;
@@ -222,6 +234,8 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
           tools: s.tools,
           info: s.info,
           created: s.created,
+          // A failed or closed session runs nothing, whatever was written last.
+          building: s.status !== "error" && s.status !== "closed" && s.subagents.some((sub) => sub.going || (sub.workflow && sub.running)),
           machine: host.label,
           place: only ? workspace : undefined,
           role: s.role,
@@ -357,13 +371,26 @@ export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   return [];
 }
 
-export function findDirector(nodes: readonly Node[]): Node | null {
-  for (const node of nodes) {
-    if (node.role === "director") return node;
-    const below = findDirector(node.children);
-    if (below) return below;
-  }
-  return null;
+/** A director's leads circle it in the orbit, so it is never the figure: its chat is what a click opens. */
+export const looksInside = (node: Node) => node.children.length > 0 && node.role !== "director";
+
+/** The way to the node the figure stands for; empty for everything, which a view opens on. */
+export function viewPath(tree: readonly Node[], focus: string | null | undefined): Node[] {
+  const path = pathTo(tree, focus ?? null);
+  return path.at(-1)?.role === "director" ? [] : path;
+}
+
+/** A session at work, which whoever started it waits for. */
+export const atWork = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
+
+/**
+ * The line from a session to one circling it: `wait` while that one is at work, else a `tie`
+ * from a director to a live project lead, and a `faint` one between any others.
+ */
+export function lineBetween(from: Node, to: Node): "wait" | "tie" | "faint" | null {
+  if (atWork(to)) return "wait";
+  if (from.role !== "director") return "faint";
+  return to.role === "project-lead" && to.state !== "inactive" ? "tie" : null;
 }
 
 /** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
@@ -502,24 +529,23 @@ export function needingYou(nodes: readonly Node[]): Node[] {
 }
 
 /**
- * What the sidebar draws: what is active now, under the director if there is one, who is then
- * the figure. `all` is the whole tree; `keepMerged` and `hideIdle` are in milliseconds.
+ * What the sidebar draws: what is active now, and whoever needs the user but was left out of it.
+ * `all` is the whole tree; `keepMerged` and `hideIdle` are in milliseconds.
  */
 export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle: number, now: number) {
   const tree = dropIdle(onlyActive(dropDonePulls(all, keepMerged, now), true), hideIdle, now);
-  const center = findDirector(tree);
-  const shown = center ? center.children : tree;
-  // Whatever waits for you blinks here, also when it sits deeper or outside the director.
+  return { bodies: withNeedingYou(tree, all), center: null };
+}
+
+/** `tree`, and whoever needs the user but was left out of it. */
+export function withNeedingYou(tree: readonly Node[], all: readonly Node[]): Node[] {
   const seen = new Set<string>();
-  const see = (node: Node) => [node, ...node.children].forEach((n) => seen.add(n.key));
-  shown.forEach(see);
-  if (center) see(center);
-  // A build is on its lead's ring however deep the lead is shown, so it is drawn there only.
-  const ringed = (node: Node) => {
-    if (node.issue !== undefined) seen.add(node.key);
-    node.children.forEach(ringed);
+  // Sessions and build rings are drawn at any depth, so all under a body counts as there.
+  const see = (node: Node) => {
+    seen.add(node.key);
+    node.children.forEach(see);
   };
-  shown.forEach(ringed);
+  tree.forEach(see);
   // An extra shape draws all under it too, so it leaves out the rings drawn already. What
   // such a build started is a shape of its own, and stays.
   const once = (node: Node): Node => ({
@@ -531,10 +557,13 @@ export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle
       return [once(child)];
     }),
   });
+  const bodies = [...tree];
   // One after the other: each may bring along the ring of one that follows.
-  const extra: Node[] = [];
-  for (const node of needingYou(all)) if (!seen.has(node.key)) extra.push(once(node));
-  // Under a director, pull requests without a session of their own stay in sight.
-  const loose = center ? tree.filter((node) => node.kind === "pull") : [];
-  return { bodies: [...shown, ...loose, ...extra], center };
+  for (const node of needingYou(all)) {
+    if (seen.has(node.key)) continue;
+    const shape = once(node);
+    bodies.push(shape);
+    see(shape);
+  }
+  return bodies;
 }

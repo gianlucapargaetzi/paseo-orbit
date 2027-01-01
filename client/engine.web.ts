@@ -1,7 +1,7 @@
 // The canvas engine, desktop and web only. The figure and the orbit are Infinitary's
 // (./vendor/scene.js); this file sizes the canvases, runs the loop and handles the pointer.
 import { createSky } from "./sky.web";
-import { BURST_MS, dissolves, placed, watchEnds } from "./pulls";
+import { BURST_MS, dissolves, placed, watchEnds, pullColor } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
 import { onScreen } from "./current";
@@ -9,7 +9,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
-import { hasSteps, hasBuilds, type Node, type Pull, type State } from "./model";
+import { atWork, hasSteps, hasBuilds, lineBetween, looksInside, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
   createSim,
@@ -407,13 +407,12 @@ export function createEngine(
     if (node.host) lines.push(`on ${node.host}`);
     for (const child of node.children.slice(0, MAX_MOONS)) lines.push(`↳ ${child.name.slice(0, 50)}`);
     if (node.children.length > MAX_MOONS) lines.push(`↳ ${node.children.length - MAX_MOONS} more`);
-    lines.push(node.children.length && !ring ? "click to look inside" : "click to open");
+    lines.push(looksInside(node) && !ring ? "click to look inside" : "click to open");
     return lines.join("\n");
   }
 
-  /** Paseo's own colours: open green, merged purple, closed red. A draft shows as open there too. */
+  /** What a finished one dissolves in: merged purple, closed red. */
   const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
-  const CHECK_COLORS: Record<string, string> = { success: "#3fb950", failure: "#f85149", pending: "#d29922" };
   /** Where the diamonds are drawn now, in canvas units, so that each can be clicked. */
   let pullHits: { left: number; right: number; y: number; url: string }[] = [];
   function pullAt(event: { clientX: number; clientY: number }): string | null {
@@ -428,12 +427,10 @@ export function createEngine(
 
   const see = (pull: Pull, time: number) => seePull(pull, time, settings.keepMerged === "0");
 
-  /** A diamond beside whoever's branch it is: the colour is its state, the dot its checks. */
+  /** A diamond beside whoever's branch it is: the colour is its state and checks. */
   /** `bare` is the radius of the body it circles where space is tight: a smaller diamond, the number away from the figure. */
   function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number, outward?: number, bare?: number) {
-    // Checks matter until it is merged or closed: while open they are its colour.
-    const open = pull.state === "open" || pull.state === "draft";
-    const color = (open ? CHECK_COLORS[pull.checks] : undefined) ?? PULL_COLORS[pull.state] ?? "#3fb950";
+    const color = pullColor(pull);
     const px = x + reach * 0.55 + 8;
     const py = y - reach * 0.55;
     const r = Math.min(7 / view.scale, bare === undefined ? Infinity : bare * BARE.size);
@@ -909,7 +906,20 @@ export function createEngine(
     ctx.restore();
   }
 
-  const linked = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
+  /** From a director to one of its leads: a solid line, faint, so it reads as a tie and not as work. */
+  function drawTie(ctx: any, fromX: number, fromY: number, toX: number, toY: number) {
+    const cx = view.width / 2 / view.scale;
+    const cy = full.height / 2 / view.scale;
+    ctx.save();
+    ctx.strokeStyle = "#7fdcff";
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx + fromX, cy + fromY);
+    ctx.lineTo(cx + toX, cy + toY);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   /** A shape that is not one of the orbit's bodies: it circles one. */
   function drawSmall(node: Node, x: number, y: number, depth: number, size: number, i: number, time: number) {
@@ -1141,8 +1151,10 @@ export function createEngine(
   function drawArranged(plan: Layout, time: number) {
     const middle = middleOf();
     for (const { from, to } of plan.links) {
-      if (linked(to.node)) drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
-      else {
+      const kind = lineBetween(from.node, to.node);
+      if (kind === "wait") drawLink(far.getContext("2d"), from.x, from.y, to.x, to.y, to.node, time);
+      else if (kind === "tie") drawTie(far.getContext("2d"), from.x, from.y, to.x, to.y);
+      else if (kind === "faint") {
         const ctx = far.getContext("2d");
         ctx.save();
         ctx.strokeStyle = "#7fdcff";
@@ -1257,6 +1269,9 @@ export function createEngine(
     ctx.restore();
   }
 
+  /** The sessions `drawMoons` placed in this frame, for the pointer to land on. */
+  let moonTargets: typeof targets = [];
+
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
     const runs = ring(node, cm.x, cm.y, cm.size * 1.25, cm.size * 0.4, time);
@@ -1267,7 +1282,7 @@ export function createEngine(
     const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>
       run.steps.forEach((spot, i) => {
-        if (linked(spot.node)) drawLink(far.getContext("2d"), cm.x, cm.y, spot.x, spot.y, spot.node, time);
+        if (atWork(spot.node)) drawLink(far.getContext("2d"), cm.x, cm.y, spot.x, spot.y, spot.node, time);
         drawSmall(spot.node, spot.x, spot.y, spot.depth, size, i, time);
       }),
     );
@@ -1275,8 +1290,8 @@ export function createEngine(
     const outer = runs.at(-1)?.radius;
     others.forEach((moon, i) => {
       const angle = around(i, places, time, 2200);
-      // A session with steps or builds under it sits further out, to leave room for its own ring.
-      const out = hasSteps(moon) || hasBuilds(moon) ? 1.7 : 1;
+      // A session with steps, builds or sessions under it sits further out, to leave room for its own ring.
+      const out = hasSteps(moon) || hasBuilds(moon) || moon.children.some((c) => c.kind === "session") ? 1.7 : 1;
       let x = cm.x + Math.cos(angle) * (outer ? outer + size : cm.size * 1.25) * out;
       let y = cm.y + Math.sin(angle) * (outer ? outer + size : cm.size * 0.7) * out;
       // A ring of rings can reach past the edge of a narrow view.
@@ -1287,8 +1302,12 @@ export function createEngine(
         y = Math.max(-halfH, Math.min(halfH, y));
       }
       const depth = (Math.sin(angle) + 1) / 2;
-      if (linked(moon)) drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
+      const kind = lineBetween(node, moon);
+      if (kind === "wait") drawLink(far.getContext("2d"), cm.x, cm.y, x, y, moon, time);
+      else if (kind === "tie") drawTie(far.getContext("2d"), cm.x, cm.y, x, y);
       drawSmall(moon, x, y, depth, size, i, time);
+      const solid = size / SIZE_PER_RADIUS;
+      if (moon.kind === "session") moonTargets.push({ node: moon, x, y, reach: solid * 1.4, solid });
       // Its steps and build rings are shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
     });
@@ -1510,6 +1529,7 @@ export function createEngine(
     const overlay = over.getContext("2d");
     targets = [];
     rims = [];
+    moonTargets = [];
     pullHits = [];
     ridden = [];
     for (const cm of crew) {
@@ -1519,7 +1539,7 @@ export function createEngine(
       fx.seen(cm.id, cm);
       targets.push({ node, x: cm.x, y: cm.y, reach: cm.size, solid: cm.size / SIZE_PER_RADIUS });
       // Looking inside a session, the link starts at the figure.
-      if (linked(node) && scene.center?.children.some((c) => c.key === node.key))
+      if (atWork(node) && scene.center?.children.some((c) => c.key === node.key))
         drawLink(far.getContext("2d"), 0, 0, cm.x, cm.y, node, now);
       if (!plan) drawMoons(cm, node, now);
     }
@@ -1611,6 +1631,8 @@ export function createEngine(
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
+    // Only now, so that they gain a pointer and a name, but no diamonds or light of their own.
+    targets.push(...moonTargets);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) point(hit(pointer));
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
@@ -1697,7 +1719,7 @@ export function createEngine(
       const chat =
         !!node.open.agentId &&
         (node.state === "waiting" || ((small || handlers.tapOpens) && node.children.every((c) => c.kind === "subagent" || c.kind === "task")));
-      if (node.children.length && !chat) handlers.onDrill(node.key);
+      if (looksInside(node) && !chat) handlers.onDrill(node.key);
       else handlers.onOpen(node);
       return;
     }

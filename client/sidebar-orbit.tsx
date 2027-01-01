@@ -10,7 +10,7 @@ import { createSky } from "./sky.web";
 import { starsToday } from "./day";
 import { useHostData } from "./useHostData";
 
-/** The orbit, always in the sidebar: what is active now, under the director if there is one. */
+/** The orbit, always in the sidebar: what is active now. */
 export function SidebarOrbit({ host, currentScreen, openScreen }: PluginSidebarItemProps) {
   // The full screen shows the same, so the small one steps aside.
   if (Platform.OS !== "web" || currentScreen?.screenId === "orbit") return null;

@@ -51,6 +51,8 @@ const context = () => {
 };
 
 const size = { clientWidth: 760, clientHeight: 600 };
+/** Every element made, so that the text of a hover card can be read back. */
+const made: any[] = [];
 const listeners: Record<string, (event: any) => void> = {};
 Object.assign(globalThis, {
   window: nothing({ devicePixelRatio: 1, matchMedia: () => nothing({ matches: false }) }),
@@ -59,6 +61,7 @@ Object.assign(globalThis, {
       const ctx = context();
       const own: Record<string, any> = { ...size, getContext: () => ctx, style: nothing(), remove: () => (own.textContent = "") };
       elements.push(own);
+      made.push(own);
       return nothing(own);
     },
   }),
@@ -527,15 +530,15 @@ for (const place of ["beside a chat", "nested", "under a director", "deep under 
       });
     }
 
-test("sidebar: a waiting build of a lead outside the director still gets a shape", () => {
+test("sidebar: a waiting build of a lead outside the director is no shape of its own", () => {
   const scene = sidebar([{ id: "boss", role: "director" }, ...led("nested", { waiting: true })]);
-  assert.deepEqual(scene.bodies.map((body) => body.key), ["a:build"]);
+  assert.deepEqual(scene.bodies.map((body) => body.key), ["a:boss", "a:top"]);
 });
 
-test("sidebar: a waiting chat, or a build without a lead, deeper than what is drawn still gets a shape", () => {
+test("sidebar: a waiting chat, or a build without a lead, deep in the tree is no second shape", () => {
   for (const title of ["Chat", "Build #5"]) {
     const scene = sidebar([{ id: "top" }, { id: "mid", parent: "top" }, { id: "low", parent: "mid", title, waiting: true }]);
-    assert.deepEqual(scene.bodies.map((body) => body.key), ["a:top", "a:low"]);
+    assert.deepEqual(scene.bodies.map((body) => body.key), ["a:top"]);
   }
 });
 
@@ -568,7 +571,7 @@ for (const [place, around] of Object.entries(LEADS))
       });
     }
 
-test("sidebar: a lead shown a second time, as it needs you, keeps what its build started", () => {
+test("sidebar: a lead that needs you deep in the tree is not shown a second time", () => {
   const { bodies } = sidebar([
     { id: "top" },
     { id: "mid", parent: "top" },
@@ -576,8 +579,7 @@ test("sidebar: a lead shown a second time, as it needs you, keeps what its build
     { id: "build", parent: "lead", title: "Build #5" },
     { id: "review", parent: "build" },
   ]);
-  const again = bodies.find((body) => body.key === "a:lead")!;
-  assert.deepEqual(again.children.map((c) => c.key), ["a:review"]);
+  assert.deepEqual(bodies.map((body) => body.key), ["a:top"]);
 });
 
 declare const window: any;
@@ -629,4 +631,73 @@ for (const view of ["overview", "inside", "machines"] as const)
       assert.equal(strengths()[0], away);
     }
     visit();
+  });
+
+/**
+ * A director on one machine with a lead that has a build, a lead without one, and a lead with
+ * a build on a second machine.
+ */
+function company(perMachine: boolean) {
+  const session = (id: string, parentId: string | null, role: string | null, parentHost: string | null = null) => ({
+    id, workspaceId: id, title: id, status: "idle", waiting: false, parentId, parentHost, role, subagents: [],
+  });
+  const host = (serverId: string, sessions: ReturnType<typeof session>[]) => ({
+    serverId,
+    label: serverId,
+    sessions,
+    workspaces: sessions.map(({ id }) => ({ id, name: id, status: "done" })),
+  });
+  const tree = buildTree(
+    [
+      host("a", [session("director", null, "director"), session("lead", "director", "project-lead"), session("build", "lead", null), session("bare lead", "director", "project-lead")]),
+      // The second machine's own session, without which there is only one orbit to draw.
+      host("b", [session("far lead", "director", "project-lead", "a"), session("far build", "far lead", null), session("other", null, null)]),
+    ],
+    "a",
+  );
+  return { bodies: tree, center: null, busy: false, settings: { ...DEFAULT_SETTINGS, perMachine } };
+}
+const COMPANY = ["director", "lead", "build", "bare lead", "far lead", "far build"];
+
+for (const perMachine of [true, false])
+  test(`${perMachine ? "one orbit per machine" : "one orbit"}: a director, its leads and their builds take the pointer`, () => {
+    let got = "";
+    const engine = createEngine(
+      nothing({
+        ...size,
+        addEventListener: (type: string, listener: (event: any) => void) => (listeners[type] = listener),
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 760, height: 600 }),
+      }),
+      // A click on a lead looks inside it, one on a session without sessions under it opens it.
+      { onDrill: (key: string) => (got = `inside ${key}`), onOpen: (node: { key: string }) => (got = `open ${node.key}`) },
+    );
+    engine.set(company(perMachine));
+    let now = performance.now();
+    frame((now += 16));
+    /** Every point that gives each answer. */
+    const clicked = new Map<string, { clientX: number; clientY: number }[]>();
+    for (let x = 0; x < 760; x += 4)
+      for (let y = 0; y < 600; y += 4) {
+        got = "";
+        const at = { clientX: x * scale, clientY: y * scale };
+        listeners.pointermove!(at);
+        listeners.click!(at);
+        if (got) clicked.set(got, [...(clicked.get(got) ?? []), at]);
+      }
+    const host = (name: string) => (name.startsWith("far") ? "b" : "a");
+    const expected = COMPANY.map((name) =>
+      name === "lead" || name === "far lead" ? `inside ${host(name)}:${name}` : `open ${host(name)}:${name}`,
+    );
+    for (const want of expected) {
+      assert.ok(clicked.has(want), `nothing to click gives "${want}", only ${[...clicked.keys()].join(", ")}`);
+      // The middle of them, so that the shape is still there a frame later.
+      const points = clicked.get(want)!;
+      const mean = (of: "clientX" | "clientY") => points.reduce((sum, point) => sum + point[of], 0) / points.length;
+      listeners.pointermove!({ clientX: mean("clientX"), clientY: mean("clientY") });
+      frame((now += 16));
+      const name = want.slice(want.indexOf(":") + 1);
+      assert.ok(made.some((element) => String(element.textContent).startsWith(`${name}\n`)), `no hover card for ${name}`);
+      made.forEach((element) => (element.textContent = ""));
+    }
+    engine.destroy();
   });
