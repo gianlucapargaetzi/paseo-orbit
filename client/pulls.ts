@@ -88,12 +88,12 @@ export function pullColor({ state, checks, building }: { state: string; checks: 
   return state === "draft" ? "#8b949e" : "#3fb950";
 }
 
-/** How many diamonds a shape shows. */
+/** How many diamonds a shape shows, unless more than that are open. */
 const SHOWN = 4;
 
 /**
- * The pull requests a shape shows, in the order they circle it. Open ones are picked first;
- * their places go by number, then address, so none moves over when one is merged.
+ * The pull requests a shape shows, in the order they circle it. Every open one is among them,
+ * and merged or closed ones fill what is left; their places go by number, then address, so none moves over when one is merged.
  */
 export function placed<T extends { state: string; number?: number; url?: string }>(pulls: readonly T[]): T[] {
   const open = (p: T) => Number(p.state === "open" || p.state === "draft");
@@ -101,7 +101,7 @@ export function placed<T extends { state: string; number?: number; url?: string 
   const newest = (a: T, b: T) => (b.number ?? 0) - (a.number ?? 0) || (a.url ?? "").localeCompare(b.url ?? "");
   return [...pulls]
     .sort((a, b) => open(b) - open(a) || newest(a, b))
-    .slice(0, SHOWN)
+    .slice(0, Math.max(SHOWN, pulls.filter(open).length))
     .sort(newest);
 }
 

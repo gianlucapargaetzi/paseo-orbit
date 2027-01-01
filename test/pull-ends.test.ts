@@ -55,7 +55,7 @@ test("pull requests with equal numbers from two repositories keep their places",
   const [a, b] = [pull("a"), pull("b")];
   assert.deepEqual(urls(placed([b, a])), urls(placed([a, b])));
   assert.deepEqual(urls(placed([b, pull("a", "merged")])), urls(placed([a, b])));
-  // Five for four places: the same one of the two gets the last, whatever the order.
+  // Five open ones: all are shown, in the same places, whatever the order.
   const full = [4, 5, 6].map((number) => ({ number, state: "open", url: `u${number}` }));
   assert.deepEqual(urls(placed([...full, b, a])), urls(placed([a, b, ...full])));
 });
