@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { details } from "../client/hover.ts";
 import { shownMoons } from "../client/layout.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
-import { buildTree, dropFinished, type HostData, dropIdle, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, withNeedingYou } from "../client/model.ts";
+import { buildTree, dropFinished, type HostData, dropIdle, looksInside, needingYou, onlyActive, pathTo, readLabels, type Session, ungroup, withNeedingYou } from "../client/model.ts";
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   id,
@@ -40,7 +40,7 @@ test("several sessions group under their workspace and keep their titles", () =>
 });
 
 test("a child on a remote host hangs under its parent", () => {
-  const boss = host("a", [session("d", { role: "director" })], { d: "Director" });
+  const boss = host("a", [session("d")], { d: "Director" });
   const box = host("b", [session("l", { parentId: "d", parentHost: "a" })], { l: "Lead" });
   const tree = buildTree([boss, box], "a");
   assert.equal(tree.length, 1);
@@ -270,7 +270,8 @@ test("only a project lead gets rings", () => {
     session("y", { title: "Build #2" }),
   ];
   const [director, alone] = buildTree([host("a", sessions, { d: "D", x: "X", y: "Y" })], "a");
-  assert.equal(director!.children[0]!.issue, undefined);
+  assert.equal(director!.issue, undefined);
+  assert.deepEqual(director!.children, []);
   assert.equal(alone!.issue, undefined);
 });
 
@@ -308,8 +309,13 @@ test("each lead's builds keep circling their lead", () => {
   assert.deepEqual(two!.children.map((c) => [c.key, c.issue]), [["a:b2", 2]]);
 });
 
-test("the director is treated like any other session", () => {
-  const tree = company({ others: [session("x", { parentId: "d", parentHost: "a" })] });
+test("the director keeps its own subagents circling it, and no session", () => {
+  const sessions = [
+    session("d", { role: "director", subagents: [{ id: "s", label: "look", running: true }] }),
+    session("x", { parentId: "d", parentHost: "a" }),
+  ];
+  const tree = buildTree([host("a", sessions, { d: "Director", x: "X" })], "a");
+  assert.deepEqual(tree.map((n) => n.name), ["Director", "X"]);
   const director = named(tree, "Director");
   assert.equal(looksInside(director), true);
   assert.deepEqual(pathTo(tree, director.key), [director]);
@@ -359,4 +365,73 @@ test("who needs you and was left out is added to the sidebar, with what is under
   const bodies = withNeedingYou(all.filter((n) => n.role !== "director" && n.name !== "L1"), all);
   assert.deepEqual(bodies.map((n) => n.name), ["O1", "O2", "L1"]);
   assert.equal(keys(bodies).filter((key) => key === "a:b").length, 1);
+});
+
+// Issue #51: grouped per workspace only, and nothing circles the director.
+const inProject = (data: HostData, projects: Record<string, string>): HostData => ({
+  ...data,
+  workspaces: data.workspaces.map((w) => ({ ...w, project: projects[w.id] })),
+});
+const director = (workspaceId = "dw") => session("d", { role: "director", workspaceId, title: "Director" });
+const leadOf = (id: string, repo: string, workspaceId = id) =>
+  session(id, { role: "project-lead", scope: `me/${repo}`, title: `Lead ${repo}`, workspaceId, parentId: "d", parentHost: "a" });
+/** The tree as names, a workspace group as its name and members. */
+const shape = (nodes: ReturnType<typeof buildTree>): unknown[] =>
+  nodes.map((n) => (n.children.length ? [n.name, ...shape(n.children)] : n.name));
+
+test("the director and another project's lead in one workspace do not circle each other", () => {
+  const data = host("a", [director(), leadOf("f", "paseo", "dw")], { dw: "Setup" });
+  assert.deepEqual(shape(buildTree([inProject(data, { dw: "Setup" })], "a")), ["Director", "Lead paseo"]);
+});
+
+test("the director stays out of its workspace's group, which has no lead", () => {
+  const data = host("a", [director(), session("1", { workspaceId: "dw" }), session("2", { workspaceId: "dw" })], { dw: "Setup" });
+  assert.deepEqual(shape(buildTree([data], "a")), ["Director", ["Setup", "title 1", "title 2"]]);
+});
+
+test("no session a director started circles it, and it still waits for one at work", () => {
+  const started = session("x", { parentId: "d", parentHost: "a", status: "running" });
+  const tree = buildTree([host("a", [director(), started], { dw: "D", x: "X" })], "a");
+  assert.deepEqual(shape(tree), ["D", "X"]);
+  assert.deepEqual(tree[0]!.waitingFor, ["X"]);
+});
+
+test("a workspace without a lead keeps its sessions together, one alone is itself", () => {
+  const sessions = [session("1", { workspaceId: "w" }), session("2", { workspaceId: "w" }), session("o")];
+  const tree = buildTree([host("a", sessions, { w: "Feature", o: "One" })], "a");
+  assert.deepEqual(shape(tree), ["One", ["Feature", "title 1", "title 2"]]);
+});
+
+test("the sessions of a project circle its lead, from any of its workspaces", () => {
+  const sessions = [
+    director(),
+    leadOf("l", "shop"),
+    session("own", { workspaceId: "l", status: "running" }),
+    session("1", { workspaceId: "w" }),
+    session("2", { workspaceId: "w" }),
+    session("else"),
+  ];
+  const data = host("a", sessions, { dw: "Setup", l: "Shop", w: "Feature", else: "Else" });
+  const tree = buildTree([inProject(data, { dw: "setup", l: "shop", w: "shop", else: "other" })], "a");
+  assert.deepEqual(shape(tree), ["Setup", "Else", ["Lead shop", "title 1", "title 2", "title own"]]);
+  // It did not start them, so it does not wait for them.
+  assert.equal(pathTo(tree, "a:l").at(-1)!.waitingFor, undefined);
+});
+
+test("a lead looks after the project its scope names, not the one it sits in", () => {
+  const sessions = [director(), leadOf("f", "paseo", "dw"), session("chat", { workspaceId: "dw" }), session("p")];
+  const data = host("a", sessions, { dw: "Setup", p: "Fork" });
+  const tree = buildTree([inProject(data, { dw: "Setup", p: "paseo" })], "a");
+  assert.deepEqual(shape(tree), ["Director", ["Lead paseo", "Fork"], ["Setup", "title chat"]]);
+});
+
+test("grouped by machine, a workspace group is its sessions, not a body they circle", () => {
+  const sessions = [session("1", { workspaceId: "w" }), session("2", { workspaceId: "w" })];
+  const tree = buildTree([host("a", sessions, { w: "Feature", e: "Empty" })], "a");
+  tree.find((n) => n.key === "a:w")!.pulls = [{ title: "p", checks: "success", state: "open" }];
+  const groups = new Map<string, string>();
+  const bodies = ungroup(tree, groups);
+  assert.deepEqual(bodies.map((n) => n.key), ["a:e", "a:1", "a:2"]);
+  assert.deepEqual([...groups], [["a:1", "a:w"], ["a:2", "a:w"]]);
+  assert.equal(bodies[1]!.pulls!.length, 1);
 });
