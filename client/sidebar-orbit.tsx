@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
 import { createEngine, type Engine } from "./engine.web";
 import { clampHeight, saveHeight, savedHeight } from "./height";
-import { buildTree, dropFinished, dropMerged, seenWorking, sidebarShapes } from "./model";
+import { mailOf } from "./mail";
+import { mobileOf } from "./mobile";
+import { buildTree, dropFinished, dropMerged, needingYou, seenWorking, sidebarShapes } from "./model";
 import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
 import { createSky } from "./sky.web";
@@ -24,7 +26,7 @@ function Mini({
   screenHost: string;
   openScreen: PluginSidebarItemProps["openScreen"];
 }) {
-  const { hosts } = useHostData(screenHost);
+  const { hosts, mobile } = useHostData(screenHost);
   const settings = useOrbitSettings();
   const view = useRef<View>(null);
   const sky = useRef<View>(null);
@@ -61,9 +63,12 @@ function Mini({
       bodies,
       center,
       settings,
+      // From the whole tree, as on the full screen.
+      mail: mailOf(all),
+      mobile: mobileOf(mobile, needingYou(all).filter((node) => node.state === "waiting").length),
       busy: (center ? [center] : bodies).some((node) => node.state === "working"),
     };
-  }, [all, settings]);
+  }, [all, settings, mobile]);
 
   useEffect(() => {
     const show = (params?: Record<string, string>) =>

@@ -5,6 +5,7 @@ import { AgentCard, EmptyCard } from "./agent-card";
 import { createEngine, type Engine } from "./engine.web";
 import { OrbitFrame } from "./orbit-frame";
 import { mailOf } from "./mail";
+import { mobileOf } from "./mobile";
 import { useBottomGap } from "./phone";
 import {
   buildTree,
@@ -17,6 +18,7 @@ import {
   pathTo,
   seenWorking,
   type Target,
+  needingYou,
 } from "./model";
 import { withFates } from "./opened";
 import { useOrbitSettings } from "./settings";
@@ -63,7 +65,7 @@ function Orbit({
   theme: PluginScreenProps["theme"];
   compact: boolean;
 }) {
-  const { hosts, unreachable } = useHostData(screenHost);
+  const { hosts, unreachable, mobile } = useHostData(screenHost);
   const settings = useOrbitSettings();
   /** undefined until the user picks: everything. */
   const [focus, setFocus] = useState<string | null | undefined>(undefined);
@@ -99,11 +101,12 @@ function Orbit({
       stars,
       // From the whole tree: a lead not drawn just has no end to fly to.
       mail: mailOf(all),
+      mobile: mobileOf(mobile, needingYou(all).filter((node) => node.state === "waiting").length),
       busy: center
         ? center.state === "working"
         : bodies.some((b) => b.state === "working"),
     };
-  }, [all, tree, center, settings, stars]);
+  }, [all, tree, center, settings, stars, mobile]);
 
   const openTarget = ({ serverId, agentId, workspaceId }: Target) => {
     if (agentId) nav.current?.openAgent({ agentId, serverId });

@@ -64,10 +64,21 @@ export async function readOwn(client: any, agentId: string): Promise<string[]> {
   return [...known.urls];
 }
 
-export async function listSubagents({ agentIds }: { agentIds: string[] }) {
+/** Runs `ask` on the connection to this daemon, which is opened again after any failure. */
+export async function askDaemon<T>(ask: (client: any) => Promise<T>): Promise<T> {
   connection ??= connect();
   try {
-    const client = await connection;
+    return await ask(await connection);
+  } catch (error) {
+    const broken = await connection?.catch(() => null);
+    connection = null;
+    await broken?.close().catch(() => {});
+    throw error;
+  }
+}
+
+export function listSubagents({ agentIds }: { agentIds: string[] }) {
+  return askDaemon(async (client) => {
     const created: Record<string, string[]> = {};
     const agents = Object.fromEntries(
       await Promise.all(
@@ -75,12 +86,12 @@ export async function listSubagents({ agentIds }: { agentIds: string[] }) {
           const { subagents } = await client.listProviderSubagents(agentId);
           const urls = [
             ...(await readOwn(client, agentId)),
-            ...(await Promise.all(subagents.map((s) => openedBy(client, agentId, s)))).flat(),
+            ...(await Promise.all(subagents.map((s: any) => openedBy(client, agentId, s)))).flat(),
           ];
           if (urls.length) created[agentId] = urls;
           return [
             agentId,
-            subagents.map((s) => ({
+            subagents.map((s: any) => ({
               id: s.id,
               label: s.description || s.title || "subagent",
               running: s.status === "running",
@@ -92,12 +103,7 @@ export async function listSubagents({ agentIds }: { agentIds: string[] }) {
       ),
     );
     return { agents, created };
-  } catch (error) {
-    const broken = await connection.catch(() => null);
-    connection = null;
-    await broken?.close().catch(() => {});
-    throw error;
-  }
+  });
 }
 
 export async function closeSubagents() {

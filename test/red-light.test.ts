@@ -173,8 +173,11 @@ test("a view that stops drawing the lead turns the director red again", () => {
   assert.equal(view.run(30).red, true);
 });
 
-test("the director stays red in the sidebar, and for any other request", () => {
-  assert.equal(settled({ place: "shared" }, true).red, true);
+test("the sidebar draws the tether too, and no red light", () => {
+  assert.deepEqual(settled({ place: "shared" }, true), CALM);
+});
+
+test("the director stays red for any other request", () => {
   const pending = [...asks("orbit").pending!, { kind: "tool", input: {} }];
   assert.equal(settled({ place: "shared", director: { ...asks("orbit"), pending } }).red, true);
 });
