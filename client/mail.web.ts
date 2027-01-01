@@ -37,20 +37,52 @@ const beside = (path: Path, v: number, off: number): Pt => {
 /** The central figure, for the path around it. */
 let robot = { x: 0, y: 0, r: 80 };
 
+/** Which way round each path goes, kept from frame to frame: `swing` is the turn it is leaving, since `at`. */
+export type Turns = Map<string, { turn: number; swing: number; at: number }>;
+/** A path wound further than this swings over to its other way round, in `SWING_MS`. */
+const WOUND = TAU + 0.5;
+const SWING_MS = 900;
+/**
+ * The way a path goes round. The long way is chosen once, when the path appears; choosing it
+ * anew in every frame made the line jump to the other side as the bodies moved.
+ */
+function turnOf(turns: Turns, key: string, direct: number, now: number) {
+  let kept = turns.get(key);
+  if (!kept) {
+    const turn = Math.abs(direct) < 2.5 ? direct - (Math.sign(direct) || 1) * TAU : direct;
+    turns.set(key, (kept = { turn, swing: 0, at: -Infinity }));
+  }
+  kept.turn = direct + TAU * Math.round((kept.turn - direct) / TAU);
+  if (Math.abs(kept.turn) > WOUND) {
+    kept.swing = Math.sign(kept.turn) * TAU;
+    kept.turn -= kept.swing;
+    kept.at = now;
+  }
+  const done = ease((now - kept.at) / SWING_MS);
+  return { turn: kept.turn, from: kept.turn + kept.swing, done };
+}
+
 /** Sender to receiver round the central figure on a tilted ring: the far side (top) is hidden behind it. */
-function around(a: Pt, b: Pt): Path {
+function around(a: Pt, b: Pt, turns: Turns, key: string, now: number): Path {
   const m = robot, rx = m.r * 2.15, ry = m.r * 0.62;
   const ang = (p: Pt) => Math.atan2((p.y - m.y) / ry, (p.x - m.x) / rx);
   const a0 = ang(a);
-  let turn = Math.atan2(Math.sin(ang(b) - a0), Math.cos(ang(b) - a0));
-  if (Math.abs(turn) < 2.5) turn -= (Math.sign(turn) || 1) * TAU;
-  return (k: number): Dp => {
+  const { turn, from, done } = turnOf(turns, key, Math.atan2(Math.sin(ang(b) - a0), Math.cos(ang(b) - a0)), now);
+  const ra = Math.hypot((a.x - m.x) / rx, (a.y - m.y) / ry), rb = Math.hypot((b.x - m.x) / rx, (b.y - m.y) / ry);
+  const going = (turn: number): Path => (k: number): Dp => {
     const t = a0 + turn * k, w = Math.max(0, Math.sin(Math.PI * clamp(k))) ** 0.55;
-    const ra = Math.hypot((a.x - m.x) / rx, (a.y - m.y) / ry), rb = Math.hypot((b.x - m.x) / rx, (b.y - m.y) / ry);
     const s = (ra + (rb - ra) * k) * (1 - w) + w;
     const x = m.x + Math.cos(t) * rx * s, y = m.y + Math.sin(t) * ry * s;
     const behind = clamp(-Math.sin(t) * 3), covered = clamp((1.15 - Math.hypot(x - m.x, y - m.y) / m.r) * 4);
     return { x, y, z: Math.sin(t) * w, v: 1 - 0.88 * behind * covered };
+  };
+  const next = going(turn);
+  if (done >= 1) return next;
+  // Between the two ways, point by point, so that both ends stay where they are.
+  const last = going(from);
+  return (k: number): Dp => {
+    const p = last(k), q = next(k), mix = (x: number, y: number) => x + (y - x) * done;
+    return { x: mix(p.x, q.x), y: mix(p.y, q.y), z: mix(p.z!, q.z!), v: mix(p.v!, q.v!) };
   };
 }
 
@@ -139,12 +171,12 @@ function dissolve(ctx: any, line: Path, c: string, k: number) {
 /** Where a session is drawn, and how far its body reaches. */
 export type Body = P;
 
-export function drawMail(ctx: any, shows: Shows, bodies: ReadonlyMap<string, Body>, middle: Pt, shorter: number, now: number) {
+export function drawMail(ctx: any, shows: Shows, bodies: ReadonlyMap<string, Body>, middle: Pt, shorter: number, now: number, turns: Turns = new Map()) {
   robot = { x: middle.x, y: middle.y, r: shorter * 0.11 };
   const path = (from: string, to: string) => {
     const a = bodies.get(from);
     const b = bodies.get(to);
-    return a && b ? around(a, b) : null;
+    return a && b ? around(a, b, turns, `${from} ${to}`, now) : null;
   };
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
@@ -168,5 +200,11 @@ export function drawMail(ctx: any, shows: Shows, bodies: ReadonlyMap<string, Bod
     dissolve(ctx, line, color, k);
     ctx.restore();
   }
+  // A path no longer shown is chosen afresh the next time.
+  const used = new Set([
+    ...[...shows.tethers, ...shows.dissolves].map((l) => `${l.lead} ${l.director}`),
+    ...shows.flights.map((f) => `${f.from} ${f.to}`),
+  ]);
+  for (const key of turns.keys()) if (!used.has(key)) turns.delete(key);
   ctx.restore();
 }

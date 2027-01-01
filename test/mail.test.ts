@@ -138,3 +138,46 @@ test("what is open when the view opens, or opens again, is simply there", () => 
   assert.equal(back.tethers.length, 0);
   assert.equal(back.dissolves.length, 0);
 });
+
+// Issue from the user: the director passes the answer on to the lead, which flew as moons.
+const to = (asked: string[], ...sent: [string, string][]) => [
+  { from: "d", asking: asked.map((lead) => ({ to: lead, color: "1,2,3" })), sent: sent.map(([id, lead]) => ({ id, to: lead, color: "1,2,3", at: 0 })) },
+];
+
+test("the director passing an answer on to the lead sends nothing back", () => {
+  const at = clock();
+  at(to([]), 0);
+  at(to(["a"]), 100);
+  at(to([]), 60_000);
+  at(to([]), 89_900);
+  const passed = at(to([], ["1", "a"], ["2", "b"]), 90_000);
+  assert.deepEqual(passed.flights.map((f) => f.to), ["b"]);
+  // The next message to that lead is one of its own again.
+  at(to([], ["1", "a"], ["2", "b"]), 99_900);
+  assert.deepEqual(at(to([], ["1", "a"], ["2", "b"], ["3", "a"]), 100_000).flights.map((f) => f.to), ["a"]);
+});
+
+test("an answer passed on before the question is seen to close sends nothing back", () => {
+  const at = clock();
+  at(to([]), 0);
+  at(to(["a"]), 100);
+  at(to(["a"]), 59_900);
+  assert.equal(at(to(["a"], ["1", "a"]), 60_000).flights.length, 0);
+  assert.equal(at(to([], ["1", "a"]), 60_100).flights.length, 0);
+  assert.equal(at(to([], ["1", "a"], ["2", "a"]), 60_200).flights.length, 1);
+});
+
+test("a message long after an answer flies, and so does one sent just before a question", () => {
+  const at = clock();
+  at(to([]), 0);
+  assert.equal(at(to(["a"], ["1", "a"]), 100).flights.filter((f) => f.to === "a").length, 1);
+  at(to([]), 60_000);
+  at(to([]), 60_000 + 6 * 60_000 - 100);
+  assert.equal(at(to([], ["2", "a"]), 60_000 + 6 * 60_000).flights.length, 1);
+});
+
+test("an answer given while the view was away sends nothing back", () => {
+  const post = createPost();
+  post(to(["a"]), 0);
+  assert.equal(post(to([], ["1", "a"]), 10_000).flights.length, 0);
+});
