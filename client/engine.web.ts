@@ -8,6 +8,8 @@ import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
+import { createPost, type Mail } from "./mail";
+import { drawMail } from "./mail.web";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, type Node, type Pull, type State } from "./model";
 import {
@@ -100,7 +102,7 @@ const CSS_VARS: Record<string, string> = {
   "--bg-0": "#05070d",
 };
 
-export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number };
+export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number; mail?: Mail[] };
 export type Engine = { set(scene: Scene): void; destroy(): void };
 
 /** A role's solid, from plain to intricate. */
@@ -135,6 +137,8 @@ const GREEN_RGB = [74, 222, 128];
 /** A build workflow alone has nine steps, and they all stay while it runs. */
 const MAX_MOONS = 12;
 
+/** Kept across views, so that a message does not fly again in the next one. */
+const post = createPost();
 /** Kept across views, so a merge seen while the sidebar was hidden still bursts. */
 const seePull = watchEnds();
 /** How long a merged or closed diamond takes to dissolve when its time is up. */
@@ -313,6 +317,8 @@ export function createEngine(
   function set(given: Scene) {
     sky?.earned(given.stars ?? 0);
     loose = given.bodies.filter((b) => b.kind === "pull");
+    // A question of a lead shows as its tether here, not as the director's red light.
+    const calm = (b: Node) => (!small && b.hushed ? { ...b, state: b.hushed } : b);
     settings = given.settings ?? DEFAULT_SETTINGS;
     const inside = given.center;
     hub = inside ? summaryOf(inside, inside.children.filter((c) => !c.step)).sums : [];
@@ -323,7 +329,8 @@ export function createEngine(
     const ringed = new Set(inside?.children.filter((c) => c.issue !== undefined).map((c) => c.key));
     const bodies = given.bodies
       .flatMap((b) => (ringed.has(b.key) ? b.children.filter((c) => c.kind === "session") : [b]))
-      .filter((b) => b.kind !== "pull" && !summed.has(b.key));
+      .filter((b) => b.kind !== "pull" && !summed.has(b.key))
+      .map(calm);
     const next = { ...given, bodies };
     const t = performance.now();
     const center = next.center?.key ?? null;
@@ -1612,12 +1619,30 @@ export function createEngine(
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
+    // The small view was not designed for it.
+    if (!small && scene.mail) drawPost(overlay, scene.mail, now);
     // Only now, so that they gain a pointer and a name, but no diamonds or light of their own.
     targets.push(...moonTargets);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) point(hit(pointer));
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
     drawLabels();
+  }
+
+  function drawPost(ctx: any, mail: Mail[], now: number) {
+    const dpr = window.devicePixelRatio || 1;
+    const middle = { x: view.width / 2, y: view.top + view.height / 2 };
+    const bodies = new Map(
+      targets.map(({ node, x, y, reach, solid }) => [
+        node.key,
+        // The director's body is the larger solid; a lead's dust starts inside its reach.
+        { x: middle.x + x * view.scale, y: middle.y + y * view.scale, r: (node.role === "director" ? solid * 1.1 : reach * 0.75) * view.scale },
+      ]),
+    );
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height), now);
+    ctx.restore();
   }
 
   /** Where an event is, in scene coordinates. */

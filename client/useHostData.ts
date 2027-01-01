@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { pullsRpc } from "../shared/pulls";
 import { subagentsRpc } from "../shared/subagents";
 import { createdBy } from "../shared/created";
+import { FRESH_MS, sentBy } from "./mail";
 import { remember } from "./opened";
 import { serviceOf, servicesInUse, type ToolCall } from "./tools";
 import { type HostData, workflowSteps, readLabels, type Session } from "./model";
@@ -14,6 +15,8 @@ type Watch = {
   calls: Map<string, { label: string; running: boolean; recent: boolean }>;
   tools: Map<string, ToolCall>;
   opened: Set<string>;
+  /** Messages to other agents, by call, with when they were sent. */
+  sent: Map<string, { to: string; at: number }>;
   stop?: () => void;
 };
 
@@ -51,7 +54,9 @@ export function useHostData(screenHost: string): HostsState {
     let timer: ReturnType<typeof setTimeout>;
     const watches = new Map<string, Watch>();
 
-    const note = (watch: Watch, item: any, live = false) => {
+    const note = (watch: Watch, item: any, live = false, at = Date.now()) => {
+      const message = sentBy(item);
+      if (message && !watch.sent.has(message.id) && Date.now() - at < FRESH_MS) watch.sent.set(message.id, { to: message.to, at });
       for (const url of createdBy(item)) watch.opened.add(url);
       const service = item?.type === "tool_call" ? serviceOf(item.name) : null;
       if (service) {
@@ -78,7 +83,7 @@ export function useHostData(screenHost: string): HostsState {
     const follow = async (key: string, client: Pick<typeof paseo, "agents">, agent: any) => {
       let watch = watches.get(key);
       if (!watch) {
-        watch = { updatedAt: "", calls: new Map(), tools: new Map(), opened: new Set() };
+        watch = { updatedAt: "", calls: new Map(), tools: new Map(), opened: new Set(), sent: new Map() };
         watches.set(key, watch);
       }
       const current = watch;
@@ -95,7 +100,7 @@ export function useHostData(screenHost: string): HostsState {
       } else if (current.updatedAt) return;
       current.updatedAt = agent.updatedAt;
       const page: any = await timeline.refetch({ direction: "tail", limit: 200 });
-      for (const entry of page.entries ?? []) note(current, entry.item);
+      for (const entry of page.entries ?? []) note(current, entry.item, false, Date.parse(entry.timestamp) || 0);
     };
 
     const readHost = async (serverId: string, label: string): Promise<HostData> => {
@@ -138,6 +143,10 @@ export function useHostData(screenHost: string): HostsState {
           status: a.status,
           waiting: a.attentionReason === "permission" || (a.pendingPermissions?.length ?? 0) > 0,
           ...readLabels(a.labels),
+          pending: a.pendingPermissions,
+          sent: [...(watches.get(key)?.sent ?? [])]
+            .filter(([, message]) => Date.now() - message.at < FRESH_MS)
+            .map(([id, message]) => ({ id, ...message })),
           tasks,
           // What it ran, what its subagents ran, and what the helper read from its workflows.
           created: remember(key, [
