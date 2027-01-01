@@ -13,13 +13,13 @@ const rgb = (c: string, a: number) => `rgba(${c},${Math.max(0, Math.min(1, a))})
 const clamp = (k: number) => Math.max(0, Math.min(1, k));
 const ease = (k: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(k));
 const swell = (k: number) => Math.sin(Math.PI * clamp(k));
-function glow(ctx: any, x: number, y: number, r: number, c: string, a: number) {
+export function glow(ctx: any, x: number, y: number, r: number, c: string, a: number) {
   if (r <= 0 || a <= 0) return;
   const g = ctx.createRadialGradient(x, y, 0, x, y, r);
   g.addColorStop(0, rgb(c, a)); g.addColorStop(1, rgb(c, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
 }
-function dot(ctx: any, p: Pt, r: number, c: string, a: number) {
+export function dot(ctx: any, p: Pt, r: number, c: string, a: number) {
   if (r <= 0 || a <= 0) return;
   glow(ctx, p.x, p.y, r * 4, c, a * 0.4);
   ctx.fillStyle = rgb(c, a); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();

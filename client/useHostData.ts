@@ -1,9 +1,11 @@
 import { getPaseoClient, useHosts, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useRef, useState } from "react";
+import { mobileRpc } from "../shared/mobile";
 import { pullsRpc } from "../shared/pulls";
 import { subagentsRpc } from "../shared/subagents";
 import { createdBy } from "../shared/created";
 import { FRESH_MS, sentBy } from "./mail";
+import type { MobileReport } from "./mobile";
 import { remember } from "./opened";
 import { serviceOf, servicesInUse, type ToolCall } from "./tools";
 import { type HostData, workflowSteps, readLabels, type Session } from "./model";
@@ -20,7 +22,8 @@ type Watch = {
   stop?: () => void;
 };
 
-export type HostsState = { hosts: HostData[]; unreachable: string[] };
+/** `mobile`: what the screen's own host knows of the user's phone. */
+export type HostsState = { hosts: HostData[]; unreachable: string[]; mobile?: MobileReport | null };
 
 async function pages<T>(
   list: (page: { limit: number; cursor?: string }) => Promise<{ entries: T[]; pageInfo: any }>,
@@ -44,6 +47,9 @@ export function useHostData(screenHost: string): HostsState {
   const listPulls = useRpc(pullsRpc);
   const askPulls = useRef(listPulls);
   askPulls.current = listPulls;
+  const readMobile = useRpc(mobileRpc);
+  const askMobile = useRef(readMobile);
+  askMobile.current = readMobile;
   const hostList = useHosts();
   const latest = useRef(hostList);
   latest.current = hostList;
@@ -211,6 +217,8 @@ export function useHostData(screenHost: string): HostsState {
         ? known
         : [...known, { serverId: screenHost, label: "this host", status: "online" as const }];
       const unreachable: string[] = [];
+      // Only this host's plugin can be asked, and a failure is not a phone.
+      const mobile = askMobile.current({}).catch(() => null);
       const hosts = await Promise.all(
         wanted.map(async (h) => {
           try {
@@ -221,8 +229,9 @@ export function useHostData(screenHost: string): HostsState {
           return null;
         }),
       );
+      const phone = await mobile;
       if (stopped) return;
-      setState({ hosts: hosts.filter((h): h is HostData => h !== null), unreachable });
+      setState({ hosts: hosts.filter((h): h is HostData => h !== null), unreachable, mobile: phone });
       timer = setTimeout(poll, POLL_MS);
     };
     void poll();

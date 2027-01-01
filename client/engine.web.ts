@@ -11,6 +11,8 @@ import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { createPost, tethered, type Mail } from "./mail";
 import { drawMail } from "./mail.web";
+import { createFlights, type Mobile } from "./mobile";
+import { drawMobile } from "./mobile.web";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, ungroup, type Node, type Pull, type State } from "./model";
 import {
@@ -73,6 +75,11 @@ const SMALL_TRIM = 0.85;
 const EDGE_FADE = ["90deg", "180deg"]
   .map((turn) => `linear-gradient(${turn}, transparent, #000 32px, #000 calc(100% - 32px), transparent)`)
   .join(",");
+/** The sidebar draws the director's mail this much smaller. */
+const SMALL_MAIL = 0.55;
+/** The least height of the phone beside the figure, in pixels. */
+const PHONE = 30;
+const SMALL_PHONE = 22;
 /** Colours for projects, kept off the ones that mean a state. */
 const NEBULAE = ["160,100,255", "40,200,180", "255,110,170", "90,120,255", "70,180,230", "200,90,210"];
 /** How often the figure turns to the next session waiting for you. */
@@ -103,7 +110,7 @@ const CSS_VARS: Record<string, string> = {
   "--bg-0": "#05070d",
 };
 
-export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number; mail?: Mail[] };
+export type Scene = { bodies: Node[]; center: Node | null; busy: boolean; settings?: OrbitSettings; inset?: number; stars?: number; mail?: Mail[]; mobile?: Mobile };
 export type Engine = { set(scene: Scene): void; destroy(): void };
 
 /** A role's solid, from plain to intricate. */
@@ -140,6 +147,8 @@ const MAX_MOONS = 12;
 
 /** Kept across views, so that a message does not fly again in the next one. */
 const post = createPost();
+/** Likewise for the pushes on their way to the phone. */
+const flights = createFlights();
 /** Kept across views and reloads, so a merge made while none was drawing still bursts. */
 const seePull = watchEnds(seenStates);
 /** How long a merged or closed diamond takes to dissolve when its time is up. */
@@ -399,8 +408,7 @@ export function createEngine(
     scene = next;
   }
 
-  /** The sidebar draws no tethers. */
-  const tetheredNow = (mail: Mail[] = []) => (small ? new Set<string>() : tethered(mail, new Set(targets.map((t) => t.node.key))));
+  const tetheredNow = (mail: Mail[] = []) => tethered(mail, new Set(targets.map((t) => t.node.key)));
 
   /** A lead's question shows as its tether, not as red light on the director. */
   function hush(node: Node): Node {
@@ -1598,27 +1606,38 @@ export function createEngine(
     drawLeaving(overlay, done, now);
     // Only now, so that they gain a pointer and a name, but no diamonds or light of their own.
     targets.push(...moonTargets);
-    // The small view was not designed for it.
-    if (!small && scene.mail) drawPost(overlay, scene.mail, now);
+    if (scene.mobile) drawHandset(overlay, scene.mobile, now);
+    if (scene.mail) drawPost(overlay, scene.mail, now);
     // Something may drift under a resting pointer.
     if (pointer && !hovered) point(hit(pointer));
     host.style.cursor = hovered || (pointer && pullAt(pointer)) ? "pointer" : "default";
     drawLabels();
   }
 
+  function drawHandset(ctx: any, mobile: Mobile, now: number) {
+    const dpr = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const robot = { x: view.width / 2, y: view.top + view.height / 2, r: figurePx * FIGURE_REACH * view.scale };
+    drawMobile(ctx, mobile, flights(mobile.pushes, now), robot, small ? SMALL_PHONE : PHONE, now);
+    ctx.restore();
+  }
+
   function drawPost(ctx: any, mail: Mail[], now: number) {
     const dpr = window.devicePixelRatio || 1;
-    const middle = { x: view.width / 2, y: view.top + view.height / 2 };
+    // The moons and dust are sized in pixels, for the full screen.
+    const s = small ? SMALL_MAIL : 1;
+    const middle = { x: view.width / 2 / s, y: (view.top + view.height / 2) / s };
     const bodies = new Map(
       targets.map(({ node, x, y, reach, solid }) => [
         node.key,
         // The director's body is the larger solid; a lead's dust starts inside its reach.
-        { x: middle.x + x * view.scale, y: middle.y + y * view.scale, r: (node.role === "director" ? solid * 1.1 : reach * 0.75) * view.scale },
+        { x: middle.x + (x * view.scale) / s, y: middle.y + (y * view.scale) / s, r: ((node.role === "director" ? solid * 1.1 : reach * 0.75) * view.scale) / s },
       ]),
     );
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height), now);
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
+    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height) / s, now);
     ctx.restore();
   }
 
