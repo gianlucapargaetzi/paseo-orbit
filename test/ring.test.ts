@@ -523,9 +523,9 @@ for (const place of ["beside a chat", "nested", "under a director", "deep under 
         const scene = sidebar(led(place, state, run), machines);
         assert.deepEqual(scene.bodies.filter((body) => body.key === "a:build"), []);
         const orbit = open();
-        orbit.show(scene);
+        // With the director's own run summarised, every circle this large is a ring.
+        orbit.show({ ...scene, settings: { ...scene.settings, summariseWorkflow: true } });
         orbit.wait(16);
-        // The director's own run is summarised, so every circle this large is a ring.
         assert.equal(ringsIn(circles.filter((c) => c.color === color)), 1);
       });
     }
