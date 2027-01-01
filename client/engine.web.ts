@@ -10,7 +10,7 @@ import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { createPost, tethered, type Mail } from "./mail";
-import { drawMail } from "./mail.web";
+import { drawMail, type Turns } from "./mail.web";
 import { createFlights, type Mobile } from "./mobile";
 import { drawMobile } from "./mobile.web";
 import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
@@ -218,6 +218,8 @@ export function createEngine(
   let scene: Scene = { bodies: [], center: null, busy: false };
   /** The same bodies with their states as they are. */
   let raw: Node[] = [];
+  /** Which way round each of the director's lines goes, in this view. */
+  const turns: Turns = new Map();
   /** The directors now calmed. */
   let calm = new Set<string>();
   let shown: string | null = "";
@@ -1637,7 +1639,7 @@ export function createEngine(
     );
     ctx.save();
     ctx.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
-    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height) / s, now);
+    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height) / s, now, turns);
     ctx.restore();
   }
 

@@ -8,6 +8,10 @@ export const DISSOLVE_MS = 2600;
 export const FRESH_MS = 15_000;
 /** A longer gap between two frames means the view was not on screen. */
 const AWAY_MS = 2000;
+/** How long after an answer the director's message to that lead still counts as passing it on. */
+const RELAY_MS = 5 * 60_000;
+/** A message this soon after a question showed was sent before it, not after its answer. */
+const ASKED_MS = 2000;
 
 /** The mock-up's three, and more for further leads. */
 export const LEAD_COLORS = ["64,224,190", "178,140,255", "255,130,185", "120,170,255", "170,230,90", "255,165,90"];
@@ -60,7 +64,7 @@ export function mailOf(nodes: readonly { mail?: Mail; children: any[] }[]): Mail
   return nodes.flatMap((node) => [...(node.mail ? [node.mail] : []), ...mailOf(node.children)]);
 }
 
-type Line = { lead: string; director: string; color: string; t0: number };
+type Line = { lead: string; director: string; color: string; t0: number; passedOn?: boolean };
 export type Shows = {
   /** Moons on the way for `TRAVEL_MS`, then dust at `to`. */
   flights: { from: string; to: string; color: string; age: number }[];
@@ -75,10 +79,14 @@ export function createPost(): (mail: readonly Mail[], now: number) => Shows {
   const known = new Set<string>();
   const open = new Map<string, Line>();
   const gone = new Map<string, Line>();
+  /** Answered questions whose answer the director has yet to pass on, by when. */
+  const answered = new Map<string, number>();
   let flying: { from: string; to: string; color: string; t0: number }[] = [];
   let last = -Infinity;
   return (mail, now) => {
     if (now - last > AWAY_MS) {
+      // Whatever is no longer asked on return was answered meanwhile; the rest opens again below.
+      for (const [key, line] of open) if (!line.passedOn) answered.set(key, now);
       known.clear();
       open.clear();
       gone.clear();
@@ -86,17 +94,13 @@ export function createPost(): (mail: readonly Mail[], now: number) => Shows {
     }
     last = now;
     for (const { from, asking, sent } of mail) {
-      for (const { id, to, color } of sent) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        flying.push({ from, to, color, t0: now });
-      }
       const still = new Set<string>();
       for (const { to: lead, color } of asking) {
         const key = `${from} ${lead}`;
         still.add(key);
         if (open.has(key)) continue;
         gone.delete(key);
+        answered.delete(key);
         // What was open when the director first showed has arrived long ago.
         open.set(key, { lead, director: from, color, t0: known.has(from) ? now : -Infinity });
       }
@@ -104,6 +108,19 @@ export function createPost(): (mail: readonly Mail[], now: number) => Shows {
         if (line.director !== from || still.has(key)) continue;
         open.delete(key);
         gone.set(key, { ...line, t0: now });
+        if (!line.passedOn) answered.set(key, now);
+      }
+      // After the questions, so that an answer and its passing on may arrive in one frame.
+      for (const { id, to, color } of sent) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const key = `${from} ${to}`;
+        const line = open.get(key);
+        // An answer shows as its line dissolving, and nothing flies back.
+        // (`t0` is not finite for a line that was there on opening: then the order is unknown.)
+        if (line && !line.passedOn && Number.isFinite(line.t0) && now - line.t0 >= ASKED_MS) line.passedOn = true;
+        else if (now - (answered.get(key) ?? -Infinity) < RELAY_MS) answered.delete(key);
+        else flying.push({ from, to, color, t0: now });
       }
       known.add(from);
     }
