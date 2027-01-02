@@ -21,8 +21,9 @@ const session = (id: string, over: Partial<Session> = {}): Session => ({
   info: { createdAt: at(100), updatedAt: at(50) },
   ...over,
 });
+/** A build of a workflow, whose one step is long over: it has a ring. */
 const build = (id: string, issue: number, over: Partial<Session> = {}) =>
-  session(id, { parentId: "lead", title: `Build #${issue}`, ...over });
+  session(id, { parentId: "lead", title: `Build #${issue}`, subagents: [{ id: "step:0", label: "s", running: false, step: true }], ...over });
 const pull = (state: string, over: Partial<RepoPull> = {}): RepoPull => ({
   repo: "github.com/me/shop",
   number: 40,
@@ -45,7 +46,8 @@ function host(sessions: Session[], github: { pulls?: RepoPull[]; ended?: RepoPul
     ...github,
   };
 }
-const keys = (nodes: readonly Node[]): string[] => nodes.flatMap((n) => [n.key.slice(2), ...keys(n.children)]);
+const keys = (nodes: readonly Node[]): string[] =>
+  nodes.flatMap((n) => [...(n.kind === "subagent" ? [] : [n.key.slice(2)]), ...keys(n.children)]);
 /** What is left after an hour's "Hide when idle for". */
 const shown = (data: HostData, fates = new Map<string, Fate>()) =>
   keys(dropIdle(dropMerged(buildTree([data], "h"), fates), HOUR, NOW));
@@ -114,6 +116,24 @@ test("a build started after the merge is not taken by it", () => {
 test("a chat is not taken away by the merge of the pull request it opened", () => {
   const chat = session("c", { parentId: "lead", created: ["u40"], unread: true });
   assert.deepEqual(shown(host([chat], { pulls: [pull("merged")] })), ["lead", "c"]);
+});
+
+// Issue #60: without workflow steps a done build is its pull request, round its lead.
+const plain = (id: string, issue: number) => build(id, issue, { subagents: [], created: ["u40"] });
+const leadPulls = (tree: readonly Node[]) => tree.find((n) => n.key === "h:lead")!.pulls?.map((p) => p.state);
+
+test("a done plain build's pull request is its lead's, and goes once merged, for good", () => {
+  const fates = new Map<string, Fate>();
+  const open = dropMerged(buildTree([host([plain("b", 31)], { pulls: [pull("open")] })], "h"), fates);
+  assert.deepEqual([keys(open), leadPulls(open)], [["lead"], ["open"]]);
+  const parting = new Map<string, number | null>();
+  const merged = (now: number) =>
+    dropMerged(buildTree([host([plain("b", 31)], { pulls: [pull("merged", { doneAt: NOW })] })], "h"), fates, { now, parting, hidden: false });
+  // Long enough to burst, as on a ring.
+  assert.deepEqual(leadPulls(merged(NOW)), ["merged"]);
+  assert.deepEqual([keys(merged(NOW + HOUR)), leadPulls(merged(NOW + HOUR))], [["lead"], undefined]);
+  // GitHub no longer lists it: no ring comes back.
+  assert.deepEqual(keys(dropMerged(buildTree([host([plain("b", 31)])], "h"), fates)), ["lead"]);
 });
 
 test("what became of a build is kept on this device", () => {

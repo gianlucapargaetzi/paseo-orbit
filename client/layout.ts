@@ -27,6 +27,9 @@ type Kind = "tools" | "tasks" | "subagents" | "workflow";
 export type Summed = { subagents: boolean; tools: boolean; workflow: boolean };
 /** A symbol's radius on a 500 high view. */
 const SUM = 9;
+/** How far from a shard, in steps, its subagents and tasks circle it, and how large they are. */
+const NEAR = 2;
+const TINY = 0.5;
 /** How slowly shapes rearrange, in ms: most of the way after half a second, all but there after one and a half. */
 const GLIDE_MS = 200;
 
@@ -125,7 +128,7 @@ export const around = (i: number, total: number, now: number, pace = 3500) => no
 /** The subagents and tasks that circle a body. */
 export const leavesOf = (node: Node) =>
   node.children
-    .filter((c) => !isGroup(c) && !c.step)
+    .filter((c) => (!isGroup(c) || c.shard) && !c.step)
     .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
     .slice(0, PLACES);
 
@@ -134,7 +137,7 @@ export const leavesOf = (node: Node) =>
  * than `max`, active ones are picked first; all keep their order, so none swaps when one ends.
  */
 export function shownMoons(node: Node, max: number) {
-  const all = node.children.flatMap((c) => (c.step ? [] : c.issue === undefined ? [c] : c.children.filter(isGroup)));
+  const all = node.children.flatMap((c) => (c.step ? [] : c.issue === undefined ? [c] : [...(c.shard ? [c] : []), ...c.children.filter(isGroup)]));
   const active = (c: Node) => Number(c.state !== "inactive");
   const picked = new Set([...all].sort((a, b) => active(b) - active(a)).slice(0, max));
   return all.filter((c) => picked.has(c));
@@ -144,13 +147,20 @@ export function shownMoons(node: Node, max: number) {
 export function buildsOf(node: Node): Build[] {
   const issues = new Map<number, Node[]>();
   for (const child of node.children)
-    if (child.issue !== undefined) issues.set(child.issue, [...(issues.get(child.issue) ?? []), child]);
+    if (child.issue !== undefined && !child.shard) issues.set(child.issue, [...(issues.get(child.issue) ?? []), child]);
   const started = (n: Node) => Date.parse(n.info?.createdAt ?? "") || 0;
   return [...issues]
     .sort(([a], [b]) => a - b)
     .map(([issue, attempts]) => {
       attempts.sort((a, b) => started(a) - started(b));
-      const agents = attempts.flatMap((attempt) => attempt.children.filter((c) => c.step)).slice(-PLACES);
+      // Of several sessions, each without steps of its own is a step itself, and looks like one.
+      const agents = attempts
+        .flatMap((attempt) => {
+          const steps = attempt.children.filter((c) => c.step);
+          // `stepped`: it had steps, long over.
+          return steps.length || attempt.stepped || attempts.length === 1 ? steps : [{ ...attempt, shard: true }];
+        })
+        .slice(-PLACES);
       // Whatever any attempt still has, the active ones first.
       const active = (c: Node) => Number(c.state !== "inactive");
       const members = attempts.flatMap(leavesOf).sort((a, b) => active(b) - active(a)).slice(0, PLACES);
@@ -284,7 +294,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   if (inside.length) return couple(node, inside.map((child) => measure(child, depth, unit, k, input, bare)), u, bare);
   const kids = sessionsOf(node).map((child) => measure(child, depth + 1, unit, k, input, bare));
   const issues = buildsOf(node);
-  const lead = depth === 0 && (kids.length > 0 || issues.length > 0);
+  const lead = depth === 0 && (kids.length > 0 || node.children.some((c) => c.issue !== undefined));
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
   const { leaves, runs: circles, sums } = summarise(leavesOf(node), runsOf(node), input.tools?.(node) ?? 0, input.summed);
@@ -295,7 +305,12 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
     steps,
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length || sums.length ? leafRing : 0);
-  const edge = outer ? outer + (sums.length && !runs.length ? u * SUM : step) : own;
+  // A shard among them takes room for its own pull requests and helpers.
+  const spread = Math.max(
+    0,
+    ...leaves.filter((leaf) => leaf.shard).map((leaf) => Math.max(input.outer?.(leaf, step, 0, bare, 0) ?? 0, leavesOf(leaf).length ? step * (NEAR + TINY) : 0)),
+  );
+  const edge = Math.max(spread && leafRing + spread, outer ? outer + (sums.length && !runs.length ? u * SUM : step) : own);
   const reach = Math.max(edge, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0, bare, sums.length ? leafRing : 0) ?? 0);
   // Build rings go round all else of the lead, one outside the other.
   const agent = agentRadius(u, input.summed);
@@ -417,6 +432,25 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     out.spots.set(node.key, spot);
     return spot;
   };
+  /** A shard's subagents and tasks, on a circle of their own close round it. */
+  const beside = (node: Node, x: number, y: number, step: number) => {
+    const { leaves, sums } = summarise(leavesOf(node), [], 0, input.summed);
+    const moons = leaves.length + sums.length;
+    out.sizes.set(node.key, { bare: false, moons, ring: 0 });
+    const places = moons + (input.extra?.(node, false) ?? 0);
+    const on = (i: number) => {
+      const a = around(i, places, now);
+      return { a, x: x + Math.cos(a) * step * NEAR, y: y + Math.sin(a) * step * NEAR };
+    };
+    leaves.forEach((leaf, i) => {
+      const at = on(i);
+      place(leaf, at.x, at.y, step * TINY, at.a);
+    });
+    sums.forEach((sum, i) => {
+      const at = on(leaves.length + i);
+      out.sums.push({ owner: node.key, ...sum, x: at.x, y: at.y, r: step * TINY });
+    });
+  };
   const put = (shape: Shape, centre: Point, cx: number, cy: number, angle: number, base: number, k: number) => {
     // An only child lies along the orbit, its parent on the other side.
     const along = angle + TAU / 4;
@@ -434,6 +468,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     shape.leaves.forEach((leaf, i) => {
       const at = on(i);
       place(leaf, at.x, at.y, step, at.a);
+      if (leaf.shard) beside(leaf, at.x, at.y, step);
     });
     shape.sums.forEach((sum, i) => {
       const at = on(shape.leaves.length + i);

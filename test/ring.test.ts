@@ -3,8 +3,8 @@ import { dirname } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { stepAngle } from "../client/layout.ts";
-import { buildTree, sidebarShapes, workflowSteps } from "../client/model.ts";
+import { layout, stepAngle } from "../client/layout.ts";
+import { buildTree, dropMerged, sidebarShapes, workflowSteps } from "../client/model.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
 
 /** Any canvas, element or observer: everything is there and does nothing. */
@@ -701,3 +701,160 @@ for (const perMachine of [true, false])
     }
     engine.destroy();
   });
+
+// Issue #60: a plain build, one session of an issue without workflow steps, is a shard.
+const PULL = "https://github.com/me/shop/pull/12";
+type Plain = { state?: Record<string, unknown>; steps?: number; also?: string[]; pull?: string; helper?: boolean; chat?: boolean };
+/** A lead with `Build #5`, `also` further sessions under it, and with `chat` a session of its own. */
+function plainHosts({ state = {}, steps = 0, also = [], pull, helper, chat }: Plain) {
+  const ran = Array.from({ length: steps }, (_, i) => ({ id: `${i}`, label: `step ${i}`, run: "r", state: "running", going: true }));
+  const subagents = [...(helper ? [{ id: "sub", label: "helper", running: true }] : []), ...workflowSteps({ "orbit.steps": ran }, "running")];
+  const sessions = [
+    member({ id: "lead", role: "project-lead", title: "Lead" }),
+    member({ id: "build", parent: "lead", title: "Build #5", subagents, ...(pull ? { created: [PULL] } : {}), ...state }),
+    ...also.map((title, i) => member({ id: `also${i}`, parent: "lead", title })),
+    ...(chat ? [member({ id: "chat", parent: "lead", title: "Chat" })] : []),
+  ];
+  // Paseo keeps a workspace "running" only while something in it does.
+  const workspaces = sessions.map((s) => ({ id: s.id, name: s.title, status: s.status === "idle" ? "done" : "running" }));
+  const pulls = pull ? [{ repo: "me/shop", branch: "feat/5-a", number: 12, title: "A", checks: "success", state: pull, url: PULL }] : [];
+  return [{ serverId: "a", label: "a", sessions, workspaces, pulls }];
+}
+/** As the views build it. */
+const plainTree = (given: Plain) => dropMerged(buildTree(plainHosts(given), "a"), new Map());
+const leadOf = (given: Plain) => plainTree(given).find((node) => node.key === "a:lead")!;
+const childrenOf = (given: Plain) => leadOf(given).children.map((c) => [c.name, !!c.shard, c.issue]);
+const DONE = { status: "idle" };
+
+const VIEWS = ["overview", "inside", "machines", "sidebar"] as const;
+function plain(view: (typeof VIEWS)[number], given: Plain) {
+  const tree = plainTree(given);
+  const settings = { ...DEFAULT_SETTINGS, summariseWorkflow: false, perMachine: view === "machines" };
+  if (view === "sidebar") return { ...sidebarShapes(tree, 180_000, 0, Date.now()), busy: true, settings };
+  const center = view === "inside" ? tree[0]! : null;
+  const bodies = center ? center.children : view === "machines" ? [...tree, ...buildTree([host2()], "b")] : tree;
+  return { bodies, center, busy: true, settings };
+}
+/** Draws it, long enough for everyone to have arrived. */
+function shown(view: (typeof VIEWS)[number], given: Plain) {
+  const orbit = open();
+  orbit.show(plain(view, given));
+  orbit.wait(16);
+  return orbit;
+}
+const rings = () => circles.filter((c) => c.r > 14 && c.sweep > 0.999);
+/** Every point of the view that opens `name`. */
+function where(orbit: ReturnType<typeof open>, name: string) {
+  const points: { x: number; y: number }[] = [];
+  for (let x = 0; x < size.clientWidth / scale; x += 3)
+    for (let y = 0; y < size.clientHeight / scale; y += 3) if (orbit.click(x, y) === name) points.push({ x, y });
+  return points;
+}
+
+for (const [name, state] of [["working", {}], ["waiting", { waiting: true }], ["failed", { status: "error" }]] as const)
+  test(`a ${name} plain build is a shard`, () => {
+    assert.deepEqual(childrenOf({ state }), [["Build #5", true, 5]]);
+  });
+
+test("workflow steps or a second session of the issue make a ring, not a shard", () => {
+  assert.deepEqual(childrenOf({ steps: 1 }), [["Build #5", false, 5]]);
+  // Steps long over are still told by the session.
+  assert.deepEqual(childrenOf({ state: DONE, steps: 2, pull: "open" }), [["Build #5", false, 5]]);
+  assert.deepEqual(childrenOf({ also: ["Review #5"] }), [["Build #5", false, 5], ["Review #5", false, 5]]);
+  assert.deepEqual(childrenOf({ also: ["Build #5"] }), [["Build #5", false, 5], ["Build #5", false, 5]]);
+  // A review of an issue nobody builds is an ordinary session.
+  assert.deepEqual(childrenOf({ also: ["Review #7"] }), [["Build #5", true, 5], ["Review #7", false, undefined]]);
+});
+
+test("a done plain build is its pull request, round its lead", () => {
+  for (const state of [DONE, { status: "idle", unread: true }])
+    for (const pull of ["open", "draft", "closed"]) {
+      const lead = leadOf({ state, pull });
+      assert.deepEqual(lead.children, [], pull);
+      assert.deepEqual(lead.pulls!.map((p) => p.number), [12], pull);
+    }
+  // With no pull request to show, it stays as it was: its ring.
+  assert.deepEqual(childrenOf({ state: DONE }), [["Build #5", false, 5]]);
+});
+
+test("a shard sits close to its lead, its subagent close to it", () => {
+  const out = layout(plainTree({ helper: true, chat: true }), { width: 760, height: 600, robot: 60, now: 0 });
+  assert.deepEqual(out.builds, []);
+  const [lead, shard, helper, chat] = ["a:lead", "a:build", "a:build/sub", "a:chat"].map((key) => out.spots.get(key)!);
+  const from = (a: typeof lead, b: typeof lead) => Math.hypot(a!.x - b!.x, a!.y - b!.y);
+  assert.ok(shard!.r < lead!.r / 2, "as small as a step");
+  assert.ok(from(shard, lead) < from(chat, lead), "inside the child sessions");
+  assert.ok(from(helper, shard) < from(shard, lead), "by its shard");
+});
+
+for (const view of VIEWS) {
+  test(`${view}: a plain build is one shape, with no ring`, () => {
+    const orbit = shown(view, {});
+    assert.deepEqual(rings(), []);
+    assert.ok(where(orbit, "Build #5").length);
+  });
+
+  test(`${view}: a working plain build shows its pull request`, () => {
+    shown(view, { pull: "open" });
+    assert.equal(texts.filter((t) => t.text === "#12").length, 1);
+    assert.deepEqual(rings(), []);
+  });
+
+  test(`${view}: a done plain build shows only its pull request`, () => {
+    const orbit = shown(view, { state: DONE, pull: "open" });
+    assert.equal(texts.filter((t) => t.text === "#12").length, 1);
+    assert.deepEqual(rings(), []);
+    assert.deepEqual(where(orbit, "Build #5"), []);
+  });
+
+  test(`${view}: child sessions of a lead are outside its rings`, () => {
+    const orbit = shown(view, { steps: 2, chat: true });
+    const [ring, ...more] = rings();
+    assert.deepEqual(more, []);
+    const points = where(orbit, "Chat");
+    assert.ok(points.length);
+    const nearest = Math.min(...points.map((p) => Math.hypot(p.x - ring!.x, p.y - ring!.y)));
+    assert.ok(nearest > ring!.r + 3, `${nearest} within ${ring!.r}`);
+  });
+}
+
+test("a shard and its helper stay inside the rings of the other issues", () => {
+  const ran = workflowSteps({ "orbit.steps": [{ id: "0", label: "s", run: "r", state: "running", going: true }] }, "running");
+  const sessions = [
+    member({ id: "lead", role: "project-lead" }),
+    member({ id: "build", parent: "lead", title: "Build #5", subagents: [{ id: "sub", label: "helper", running: true }] }),
+    member({ id: "other", parent: "lead", title: "Build #7", subagents: ran }),
+  ];
+  const tree = dropMerged(buildTree([{ serverId: "a", label: "a", sessions, workspaces: [] }], "a"), new Map());
+  const out = layout(tree, { width: 760, height: 600, robot: 60, now: 0 });
+  const [ring, ...more] = out.builds;
+  assert.deepEqual([ring!.issue, more.length], [7, 0]);
+  for (const key of ["a:build", "a:build/sub"]) {
+    const spot = out.spots.get(key)!;
+    assert.ok(Math.hypot(spot.x - ring!.x, spot.y - ring!.y) + spot.r < ring!.radius, key);
+  }
+});
+
+test("the pull request of a working plain build circles its lead, as when it is done", () => {
+  const lead = leadOf({ pull: "open" });
+  assert.deepEqual(lead.pulls!.map((p) => p.number), [12]);
+  assert.deepEqual(lead.children.map((c) => [c.shard, c.pulls]), [[true, undefined]]);
+});
+
+test("inside its lead a shard circles close to the figure, the sessions further out", () => {
+  const orbit = shown("inside", { chat: true });
+  const middle = { x: size.clientWidth / 2 / scale, y: size.clientHeight / 2 / scale };
+  const from = (name: string) => where(orbit, name).map((p) => Math.hypot(p.x - middle.x, p.y - middle.y));
+  assert.ok(Math.max(...from("Build #5")) < Math.min(...from("Chat")));
+  assert.ok(Math.max(...from("Build #5")) < 130, `${Math.max(...from("Build #5"))}`);
+});
+
+test("on the ring of two sessions each one without steps is a diamond", () => {
+  const dots = (given: Plain) =>
+    layout(plainTree(given), { width: 760, height: 600, robot: 60, now: 0 }).builds[0]!.dots.map((dot) => dot.node.name);
+  assert.deepEqual(dots({ also: ["Review #5"] }), ["Build #5", "Review #5"]);
+  // One with steps has those, also beside a review.
+  assert.deepEqual(dots({ steps: 2, also: ["Review #5"] }), ["step 0", "step 1", "Review #5"]);
+  // A single build of a workflow is no diamond itself, its steps long over included.
+  assert.deepEqual(dots({ state: DONE, steps: 0 }), []);
+});
