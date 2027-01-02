@@ -10,7 +10,8 @@ const nameOf = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
  * Hangs each pull request on the shape that stands for it, and lets the others stand alone. In
  * order: the session that opened it; the workspace with its branch checked out, or the
  * `wip/` branch of the same issue; the session or workspace named
- * after it (`PR #12: …`) or after the issue its branch names (`Build #31`, `#31 …`).
+ * after it (`PR #12: …`) or after the issue its branch names (`Build #31`, `#31 …`); else the
+ * project lead whose scope is its repository.
  * `checkouts` is keyed by the workspace's node key. What is `ended` and no longer among `pulls`
  * is only noted on its shape, as `past`.
  */
@@ -57,8 +58,11 @@ export function attachPulls(
     const target = listed.has(pull.url) ? undefined : holder(pull).target;
     if (target) target.past = [...(target.past ?? []), pull];
   }
+  /** The lead whose scope is the repository: `owner/name`, or the name alone. */
+  const leadOf = (repo: string) =>
+    nodes.find((node) => node.role === "project-lead" && node.scope && `/${repo}`.toLowerCase().endsWith(`/${node.scope.toLowerCase()}`));
   for (const pull of pulls) {
-    const { project, shown, target } = holder(pull);
+    const { project, shown, target = leadOf(pull.repo) } = holder(pull);
     if (target) target.pulls = [...(target.pulls ?? []), shown];
     else
       own.push({

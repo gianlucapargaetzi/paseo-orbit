@@ -130,6 +130,8 @@ export type Node = {
   kind: "workspace" | "session" | "subagent" | "task" | "pull";
   state: State;
   role: string | null;
+  /** The repository a project lead looks after, as its label says it: `owner/name`. */
+  scope?: string | null;
   /** Set on a build its project lead started: it is that lead's ring of this issue, not a shape. */
   issue?: number;
   /** A session with workflow steps, shown or long over, or a run still without them. */
@@ -260,6 +262,7 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
           stepped: s.subagents.some((sub) => sub.step || sub.workflow) || undefined,
           place: only ? workspace : undefined,
           role: s.role,
+          scope: s.scope,
           project: workspace ? projects.get(workspace) : undefined,
           badge: ROLE_TITLE[s.role ?? ""],
           host: hostName(host),
