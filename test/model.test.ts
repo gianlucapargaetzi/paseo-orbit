@@ -435,3 +435,10 @@ test("grouped by machine, a workspace group is its sessions, not a body they cir
   assert.deepEqual([...groups], [["a:1", "a:w"], ["a:2", "a:w"]]);
   assert.equal(bodies[1]!.pulls!.length, 1);
 });
+
+test("a pull request no session holds circles the lead of its repository, also from another host", () => {
+  const lead = session("l", { role: "project-lead", scope: "me/shop", title: "Lead shop", workspaceId: "l" });
+  const pulls = [{ repo: "github.com/me/shop", number: 151, branch: "b", title: "t", state: "merged", checks: "none", url: "u" } as any];
+  const tree = buildTree([{ ...host("a", [], {}), pulls }, host("b", [lead], { l: "Lead" })], "a");
+  assert.deepEqual(tree.map((n) => [n.kind, n.pulls?.length]), [["session", 1]]);
+});

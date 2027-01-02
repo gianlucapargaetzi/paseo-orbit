@@ -109,3 +109,22 @@ test("no open pull request is left out, however many a shape holds", () => {
   const merged = { ...pull(130, "feat/done"), state: "merged" };
   assert.deepEqual(placed([...open, merged]).map((p) => p.number), [127, 125, 123, 121, 119]);
 });
+
+// Issue #67, as gianlucapargaetzi/skills#151: its lead opened it unseen, removed the worktree and sits on main.
+test("one no session holds circles the lead whose scope is its repository, whatever became of it", () => {
+  const lead = node("L", "Lead shop", { role: "project-lead", scope: "Me/Shop" });
+  const other = node("O", "Lead shop", { role: "project-lead", scope: "you/shop" });
+  const done = ["open", "merged", "closed"].map((state, i) => ({ ...pull(i + 1, `loose-${i}`), state }));
+  const tree = attachPulls([other, lead], [...done, pull(4, "x", "github.com/me/docs")], new Map(), "h", [pull(5, "gone")]);
+  assert.deepEqual(lead.pulls.map((p: any) => p.number), [1, 2, 3]);
+  assert.equal(lead.past, undefined);
+  assert.equal(other.pulls, undefined);
+  assert.deepEqual(tree.filter((n) => n.kind === "pull").map((n) => n.key), ["pull:u4"]);
+});
+
+test("a session that holds one comes before its repository's lead", () => {
+  const lead = node("L", "Lead shop", { role: "project-lead", scope: "me/shop" });
+  const build = node("B", "Build #31", { project: "shop", issue: 31 });
+  attachPulls([lead, build], [pull(1, "fix/31-save")], new Map(), "h");
+  assert.deepEqual([lead.pulls, build.pulls.length], [undefined, 1]);
+});
