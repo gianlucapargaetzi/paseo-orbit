@@ -1,7 +1,7 @@
 // Issue #38, with the shapes the daemon reported for a live director and its two leads.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARRIVE_MS, createPost, DISSOLVE_MS, mailOf, sentBy, TRAVEL_MS } from "../client/mail.ts";
+import { ARRIVE_MS, createPost, DISSOLVE_MS, FLASH_MS, FRESH_MS, mailOf, sentBy, TRAVEL_MS } from "../client/mail.ts";
 import { drawMail } from "../client/mail.web.ts";
 import { buildTree, pathTo, type Session } from "../client/model.ts";
 
@@ -92,6 +92,12 @@ const clock = () => {
     return post(given, (now = to));
   };
 };
+
+// Issue #61: half as long as they first were (3960, 2111, 900 and 2600 ms).
+test("the director's and leads' animations run twice as fast", () => {
+  assert.deepEqual([TRAVEL_MS, ARRIVE_MS, FLASH_MS, DISSOLVE_MS], [1980, 1056, 450, 1300]);
+  assert.equal(FRESH_MS, 15_000);
+});
 
 test("a message flies once and is gone after the dust", () => {
   const at = clock();
