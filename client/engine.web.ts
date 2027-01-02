@@ -263,7 +263,7 @@ export function createEngine(
   /** `dot` marks an agent on a build's ring: the pointer means the ring there, not the agent. */
   let targets: { node: Node; x: number; y: number; reach: number; solid: number; dot?: boolean }[] = [];
   /** The build rings of the last frame, each for its issue's session; `spread` is how far its agents reach off it. */
-  let rims: { node: Node; path: Point[]; at: Point; spread: number }[] = [];
+  let rims: { node: Node; path: Point[]; at: Point; spread: number; dots: BuildRing["dots"] }[] = [];
   /** How the layout sized each shape, and the symbols it drew in place of several. */
   let sizes = new Map<string, Size>();
   let sums: Sum[] = [];
@@ -804,7 +804,7 @@ export function createEngine(
     const spread = Math.max(0, ...ring.dots.map((dot) => dot.r * 1.4));
     // Where the figure looks for it: at its first agent, else at where its row starts.
     const at = ring.dots[0] ?? path[0]!;
-    rims.push({ node: ring.node, path, at: { x: at.x, y: at.y, z: 0, depth: 0.5 }, spread });
+    rims.push({ node: ring.node, path, at: { x: at.x, y: at.y, z: 0, depth: 0.5 }, spread, dots: ring.dots });
     sums.push(...ring.sums);
     const ctx = near.getContext("2d");
     const middle = middleOf();
@@ -1892,8 +1892,22 @@ export function createEngine(
         near2 = d;
       }
     }
+    // An agent on a ring comes first where it passes in front of a shape, or over none.
+    const onShape = !!best && near2 < best.solid;
+    let agent: (typeof rims)[number] | null = null;
+    let close = Number.POSITIVE_INFINITY;
+    for (const ring of rims)
+      for (const dot of ring.dots) {
+        const d = Math.hypot(dot.x - x, dot.y - y);
+        // Beside one that is drawn on the ring too, the nearer of the two.
+        if (d < dot.r * 1.4 && d < close && (!onShape || (dot.depth > 0.5 && d < near2))) {
+          agent = ring;
+          close = d;
+        }
+      }
+    if (agent) return { node: agent.node, rim: true };
     // On a shape itself it is that; else a ring comes before the room round a shape.
-    if (best && near2 < best.solid) return { node: best.node };
+    if (onShape) return { node: best!.node };
     let rim: (typeof rims)[number] | null = null;
     let off = Number.POSITIVE_INFINITY;
     for (const ring of rims) {

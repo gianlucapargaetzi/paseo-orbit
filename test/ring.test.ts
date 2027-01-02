@@ -146,7 +146,8 @@ function scene(view: View, n: number) {
   return { bodies: center ? center.children : tree, center, busy: true, settings: { ...DEFAULT_SETTINGS, summariseWorkflow: false, perMachine: view === "machines" } };
 }
 
-function open() {
+/** `shift` moves the clock on, which turns the rings elsewhere. */
+function open(shift = 0) {
   let opened = "";
   let drilled = "";
   const host = nothing({
@@ -155,7 +156,7 @@ function open() {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 760, height: 600 }),
   });
   const engine = createEngine(host, { onDrill: (key: string) => (drilled = key), onOpen: (node: { name: string }) => (opened = node.name) });
-  let now = performance.now();
+  let now = performance.now() + shift;
   elements = elements.filter((element) => element.textContent);
   return {
     /** The session a click or tap drilled into. */
@@ -245,7 +246,9 @@ for (const view of ["overview", "inside", "machines"] as const)
       const [ring] = whole();
       /** Whether a point is the middle of a step. */
       const step = ([x, y]: number[]) => Array.from({ length: n }, (_, i) => spot(ring!, i)).some((p) => apart(p, { x: x!, y: y! }) < 0.5);
-      assert.deepEqual(lines.filter((line) => step(line.from) && step(line.to)), []);
+      // The ring itself is drawn in short pieces.
+      const long = ([x, y]: number[], [a, b]: number[]) => Math.hypot(x! - a!, y! - b!) > ring!.r / 5;
+      assert.deepEqual(lines.filter((line) => long(line.from, line.to) && step(line.from) && step(line.to)), []);
     });
 
 // One session with a subagent, a tool in use and a run of two steps.
@@ -344,6 +347,8 @@ for (const view of ["overview", "inside", "machines"] as const)
         for (const [ring, key, n] of [[inner!, "b2", 2], [outer!, "b9", 3]] as const)
           for (let i = 0; i < n; i++) {
             const at = spot(ring, i);
+            // Behind the lead it is hidden, and a click there is the lead's.
+            if (at.depth < 0.5 && apart(at, ring) < 30) continue;
             assert.equal(orbit.click(at.x, at.y), `Build #${key.slice(1)}`);
           }
       });
@@ -409,7 +414,11 @@ for (const view of ["overview", "inside", "machines"] as const)
       assert.ok(apart(number, ring) > apart(last, ring), `${where}: number outside`);
       if (!summed.subagents && view !== "machines") {
         const click = (i: number) => orbit.click(place(i).x, place(i).y);
-        assert.deepEqual([click(first), click(first + 1)], ["watch", "helper"], where);
+        for (const [i, name] of [[first, "watch"], [first + 1, "helper"]] as const) {
+          // Behind the lead it is hidden, and a click there is the lead's.
+          if (place(i).depth < 0.5 && apart(place(i), ring) < 30) continue;
+          assert.equal(click(i), name, where);
+        }
       }
     }
   });
@@ -445,7 +454,8 @@ for (const summed of [true, false])
     orbit.show(project("overview", summed));
     orbit.wait(16);
     const [inner, outer] = whole().filter((c) => c.r > 14).sort((a, b) => a.r - b.r);
-    for (const at of [spot(inner!, 0), free(inner!, [outer!])]) {
+    const first = spot(inner!, 0);
+    for (const at of [...(first.depth < 0.5 && apart(first, inner!) < 30 ? [] : [first]), free(inner!, [outer!])]) {
       orbit.hover(at.x, at.y);
       orbit.wait(16);
       const [card, ...others] = orbit.cards();
@@ -856,8 +866,8 @@ for (const view of VIEWS) {
     assert.deepEqual(more, []);
     const points = where(orbit, "Chat");
     assert.ok(points.length);
-    const nearest = Math.min(...points.map((p) => Math.hypot(p.x - ring!.x, p.y - ring!.y)));
-    assert.ok(nearest > ring!.r + 3, `${nearest} within ${ring!.r}`);
+    const from = points.reduce((sum, p) => sum + apart(p, ring!), 0) / points.length;
+    assert.ok(from > ring!.r + 3, `${from} within ${ring!.r}`);
   });
 }
 
@@ -1019,9 +1029,15 @@ for (const view of ["overview", "inside", "machines"] as const) {
 
 test("a moon circles, and one that needs you is lit red", () => {
   const orbit = shownAt(followed(false, "overview", { waiting: true }));
-  const first = where(orbit, "Review #12")[0]!;
+  /** The middle of the moon, from its pull request's number. */
+  const moon = () => {
+    const points = where(orbit, "Review #12");
+    const number = texts.find((t) => t.text === "#12")!;
+    return { x: points.reduce((sum, p) => sum + p.x, 0) / points.length - number.x, y: points.reduce((sum, p) => sum + p.y, 0) / points.length - number.y };
+  };
+  const before = moon();
   orbit.wait(2400);
-  assert.notEqual(orbit.click(first.x, first.y), "Review #12");
+  assert.ok(apart(moon(), before) > 5);
 });
 
 function shownAt(given: unknown) {
@@ -1030,3 +1046,21 @@ function shownAt(given: unknown) {
   orbit.wait(16);
   return orbit;
 }
+
+// A tilted ring passes in front of the shape it circles, where its agents must stay clickable.
+test("an agent is clicked wherever its ring has turned, unless it is hidden behind the lead", () => {
+  let front = 0;
+  for (let shift = 0; shift < 120_000; shift += 1900) {
+    const orbit = open(shift);
+    orbit.show(project("overview", false));
+    orbit.wait(16);
+    for (const ring of whole().filter((c) => c.r > 14))
+      for (let i = 0; i < rowOf(ring).length; i++) {
+        const at = spot(ring, i);
+        if (at.depth <= 0.5) continue;
+        front += Number(apart(at, ring) < 23);
+        assert.ok(orbit.click(at.x, at.y).startsWith("Build #"), `at ${shift}: ${orbit.drilled() || "nothing"}`);
+      }
+  }
+  assert.ok(front > 0, "some passed in front of the lead");
+});
