@@ -36,6 +36,8 @@ const beside = (path: Path, v: number, off: number): Pt => {
 // ---- the path: round the central robot ----
 /** The central figure, for the path around it. */
 let robot = { x: 0, y: 0, r: 80 };
+/** The least height of the path over and under it: with a phone round the figure, outside its ring. */
+let least = 0;
 
 /** Which way round each path goes, kept from frame to frame: `swing` is the turn it is leaving, since `at`. */
 export type Turns = Map<string, { turn: number; swing: number; at: number }>;
@@ -64,7 +66,7 @@ function turnOf(turns: Turns, key: string, direct: number, now: number) {
 
 /** Sender to receiver round the central figure on a tilted ring: the far side (top) is hidden behind it. */
 function around(a: Pt, b: Pt, turns: Turns, key: string, now: number): Path {
-  const m = robot, rx = m.r * 2.15, ry = m.r * 0.62;
+  const m = robot, rx = m.r * 2.15, ry = Math.max(m.r * 0.62, least);
   const ang = (p: Pt) => Math.atan2((p.y - m.y) / ry, (p.x - m.x) / rx);
   const a0 = ang(a);
   const { turn, from, done } = turnOf(turns, key, Math.atan2(Math.sin(ang(b) - a0), Math.cos(ang(b) - a0)), now);
@@ -179,7 +181,8 @@ function dissolve(ctx: any, line: Path, c: string, k: number) {
 /** Where a session is drawn, and how far its body reaches. */
 export type Body = P;
 
-export function drawMail(ctx: any, shows: Shows, bodies: ReadonlyMap<string, Body>, middle: Pt, shorter: number, now: number, turns: Turns = new Map()) {
+export function drawMail(ctx: any, shows: Shows, bodies: ReadonlyMap<string, Body>, middle: Pt, shorter: number, now: number, turns: Turns = new Map(), clear = 0) {
+  least = clear;
   robot = { x: middle.x, y: middle.y, r: shorter * 0.11 };
   const path = (from: string, to: string) => {
     const a = bodies.get(from);
