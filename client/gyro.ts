@@ -16,8 +16,8 @@ export type Point = { x: number; y: number; z: number; depth: number };
 
 export const hueOf = (index: number) => HUES[index % HUES.length]!;
 
-/** The number a run keeps, by its name: its colour and axis stay when another one leaves. */
-export const runIndex = (id: string) => [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
+/** A number a name keeps: of a run's colour and axis, which so stay when another one leaves. */
+export const nameHash = (id: string) => [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
 
 /** The ring of workflow number `index` at `clock` ms; a clock that stands still, stands it still. */
 export function gyro(index: number, x: number, y: number, radius: number, clock: number): Gyro {

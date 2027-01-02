@@ -1,6 +1,6 @@
 // The user's phone as a tiny moon on a ring round the figure, design "C Moon" of the mock-up the
 // user chose (issue #66). All in CSS pixels; `./mobile` says what shows when and where.
-import { dot, glow } from "./mail.web.ts";
+import { dot, glow, rgba } from "./mail.web.ts";
 import { FLIGHT_MS, LANDED_MS, type Mobile, type Moon, moonShown, phoneOrbit } from "./mobile.ts";
 
 const ICE = "150,172,220";
@@ -8,7 +8,6 @@ const CYAN = "127,220,255";
 const RED = "255,77,79";
 /** The trail behind the moon while it circles: pieces, and the angle of each. */
 const TRAIL = { pieces: 40, turn: 0.06 };
-const rgba = (c: string, a: number) => `rgba(${c},${Math.max(0, Math.min(1, a))})`;
 const mix = (a: string, b: string, k: number) => {
   const to = b.split(",");
   return a.split(",").map((v, i) => Math.round(+v + (+to[i]! - +v) * k)).join(",");
