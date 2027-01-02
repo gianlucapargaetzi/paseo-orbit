@@ -1,4 +1,5 @@
-// When the phone beside the figure shows, and when a push flies to it. No React, no DOM.
+// When the phone round the figure shows, where its moon is, and when a push flies to it. No React,
+// no DOM.
 
 export const FLIGHT_MS = 1600;
 export const LANDED_MS = 900;
@@ -33,5 +34,50 @@ export function createFlights(): (pushes: readonly Push[], now: number) => { col
     }
     flying = flying.filter((f) => now - f.t0 < FLIGHT_MS + LANDED_MS);
     return flying.map(({ color, t0 }) => ({ color, age: now - t0 }));
+  };
+}
+
+const TAU = Math.PI * 2;
+/** Once round its ring. */
+const ORBIT_MS = 14_000;
+/** Where the moon is parked: in front, to the right. */
+export const HOME = 0.55;
+/** How quickly it returns there, and how quickly AFK fades in and out. */
+const RETURN_MS = 350;
+const FADE_MS = 260;
+
+/**
+ * The phone and its ring round a figure of radius `r`, in pixels: an ellipse `rx` by `ry`, `drop`
+ * below the middle. `reach` is how far from the middle the moon gets, sideways.
+ */
+export function phoneOrbit(r: number, small: boolean) {
+  const size = Math.max(small ? 11 : 16, r * 0.33);
+  const rx = r * 1.5;
+  return { size, rx, ry: r * 0.45, drop: r * 0.15, reach: rx + size / 2 };
+}
+
+/** How clearly the moon shows at `angle`: faint while it is behind the figure. */
+export const moonShown = (angle: number, { rx }: { rx: number }, r: number) =>
+  Math.sin(angle) < 0 && Math.abs(Math.cos(angle) * rx) < r ? 0.12 : 1;
+
+export type Moon = { angle: number; afk: number };
+
+/**
+ * Follows the moon frame by frame: it circles while AFK is on, and is parked in front while it is
+ * off, something waits or a push is `flying`. `still`: for who wants no motion.
+ */
+export function createMoon(still = false): (mobile: Mobile, flying: boolean, now: number) => Moon {
+  let angle = HOME;
+  let afk: number | undefined;
+  let last = 0;
+  return (mobile, flying, now) => {
+    const dt = afk === undefined ? 0 : Math.min(50, now - last);
+    last = now;
+    const on = mobile.afk ? 1 : 0;
+    afk = afk === undefined || still ? on : afk + (on - afk) * Math.min(1, dt / FADE_MS);
+    if (still) angle = HOME;
+    else if (afk > 0.5 && !mobile.waiting && !flying) angle += (dt / ORBIT_MS) * TAU;
+    else angle += Math.atan2(Math.sin(HOME - angle), Math.cos(HOME - angle)) * Math.min(1, dt / RETURN_MS);
+    return { angle, afk };
   };
 }

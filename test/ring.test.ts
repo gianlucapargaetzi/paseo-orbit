@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { layout, stepAngle } from "../client/layout.ts";
 import { buildTree, dropMerged, sidebarShapes, workflowSteps } from "../client/model.ts";
+import { phoneOrbit } from "../client/mobile.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
 
 /** Any canvas, element or observer: everything is there and does nothing. */
@@ -911,3 +912,25 @@ for (const view of VIEWS)
         for (const wire of wires) withShard("tool", wire);
       }
     });
+
+// Issue #66: with a phone, all round the figure keeps outside its ring.
+/** Two leads with eight sessions under each, all with a run: families large enough to close in on the figure. */
+function crowded() {
+  const steps = ["0", "1"].map((id) => ({ id, label: `step ${id}`, run: "r", state: "running", going: true }));
+  const session = (id: string, parentId: string | null, role: string | null) => ({ id, workspaceId: id, title: id, status: "running", waiting: false, parentId, parentHost: null, role, subagents: workflowSteps({ "orbit.steps": steps }, "running") });
+  const sessions = ["a", "b"].flatMap((lead) => [session(lead, null, "project-lead"), ...Array.from({ length: 8 }, (_, i) => session(`${lead}${i}`, lead, null))]);
+  const bodies = buildTree([{ serverId: "a", label: "a", sessions, workspaces: sessions.map(({ id }) => ({ id, name: id, status: "running" })) }], "a");
+  return { bodies, center: null, busy: true, settings: { ...DEFAULT_SETTINGS, summariseWorkflow: false } };
+}
+
+for (const view of ["inside", "overview"] as const)
+  test(`${view}: all keeps off the phone's ring`, () => {
+    const orbit = open();
+    orbit.show({ ...(view === "inside" ? scene(view, 2) : crowded()), mobile: { afk: true, waiting: 0, pushes: [] } });
+    for (let i = 0; i < 100; i++) orbit.wait(50);
+    // The figure is 258 wide here, and the middle of the view is the middle of the scene.
+    const { reach } = phoneOrbit(258 * 0.26, false);
+    if (view === "inside") return assert.ok(whole()[0]!.r >= reach + 10, `${whole()[0]!.r} ${reach}`);
+    assert.equal(whole().length, 18);
+    for (const ring of whole()) assert.ok(Math.hypot(ring.x, ring.y) - ring.r >= reach, `${Math.hypot(ring.x, ring.y) - ring.r} ${reach}`);
+  });

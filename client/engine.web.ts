@@ -11,7 +11,7 @@ import { type Anchor, createSatellites, drawService } from "./satellites.web";
 import { details } from "./hover";
 import { createPost, tethered, type Mail } from "./mail";
 import { drawMail, type Turns } from "./mail.web";
-import { createFlights, type Mobile } from "./mobile";
+import { createFlights, createMoon, type Mobile, phoneOrbit } from "./mobile";
 import { drawMobile } from "./mobile.web";
 import { helpersOf, NEAR, TINY, layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, beyond, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, ungroup, type Node, type Pull, type State } from "./model";
@@ -77,9 +77,6 @@ const EDGE_FADE = ["90deg", "180deg"]
   .join(",");
 /** The sidebar draws the director's mail this much smaller. */
 const SMALL_MAIL = 0.55;
-/** The least height of the phone beside the figure, in pixels. */
-const PHONE = 30;
-const SMALL_PHONE = 22;
 /** Colours for projects, kept off the ones that mean a state. */
 const NEBULAE = ["160,100,255", "40,200,180", "255,110,170", "90,120,255", "70,180,230", "200,90,210"];
 /** How often the figure turns to the next session waiting for you. */
@@ -193,6 +190,8 @@ export function createEngine(
   const over = layer(4);
   const fx = createEffects();
   const satellites = createSatellites();
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const moon = createMoon(still);
   let settings = DEFAULT_SETTINGS;
   const labels = layer(5, "div");
   Object.assign(labels.style, { inset: "0", overflow: "hidden" });
@@ -763,7 +762,7 @@ export function createEngine(
     const own = crowd(center, inHub(), time);
     const agent = hubRadius() * (diamonds ? 0.7 : 0.7 * DOT);
     // Innermost: round the figure, or round the circles of its own workflow.
-    const from = figurePx * FIGURE_REACH + (runs ? RING_AIR + (runs - 1) * RING_GAP : HUB.out) + agent + 8;
+    const from = (runs ? runsFrom() + (runs - 1) * RING_GAP : core() + HUB.out) + agent + 8;
     const rings = builds.map((build) => {
       const pull = pullRoom(build, false, time);
       const riders = ridersOf(build, toggles(), toolCount, pull.count);
@@ -785,7 +784,7 @@ export function createEngine(
    * circle are taken out of `crew`.
    */
   function line(crew: any[], center: Node, time: number) {
-    const runs = ring(center, 0, 0, figurePx * FIGURE_REACH + RING_AIR, RING_GAP, time);
+    const runs = ring(center, 0, 0, runsFrom(), RING_GAP, time);
     const spots = new Map(runs.flatMap((run) => run.steps).map((spot) => [spot.key, spot]));
     const others = scene.bodies.filter((n) => !n.step).map((n) => n.key);
     const past = hubRim() ? hubReach(time) + 30 : 0;
@@ -991,6 +990,12 @@ export function createEngine(
 
   const middleOf = () => ({ x: view.width / 2 / view.scale, y: full.height / 2 / view.scale });
 
+  /** The phone round the figure as it is now drawn, in CSS pixels. */
+  const handset = () => phoneOrbit(figurePx * FIGURE_REACH * view.scale, small);
+  /** How far out the figure reaches, the ring of the phone included. */
+  const core = () => Math.max(figurePx * FIGURE_REACH, scene.mobile ? handset().reach / view.scale : 0);
+  /** The innermost run's circle round the figure: its steps keep off the phone too. */
+  const runsFrom = () => Math.max(figurePx * FIGURE_REACH + RING_AIR, core() + 14);
   const hubRadius = () => {
     const unit = Math.min(1.25, Math.min(view.width, view.height) / view.scale / 500) * (small ? SMALL_GROW : 1);
     return Math.min(HUB.max, HUB.r * unit);
@@ -1032,7 +1037,7 @@ export function createEngine(
   /** How far out the rings round the figure go, 0 without any. */
   const hubRim = () => {
     const runs = !scene.center || settings.summariseWorkflow ? 0 : runsOf(scene.center).length;
-    const circles = runs ? figurePx * FIGURE_REACH + RING_AIR + (runs - 1) * RING_GAP + hubRadius() : 0;
+    const circles = runs ? runsFrom() + (runs - 1) * RING_GAP + hubRadius() : 0;
     return Math.max(circles, hubBuilds.at(-1)?.reach ?? 0);
   };
   /** How far what circles a shard reaches from it, 0 where none has anything round it. */
@@ -1040,12 +1045,12 @@ export function createEngine(
   /** The circle of all round the figure that is on no ring: close to it, or outside the rings. */
   const hubCircle = () => {
     const rim = hubRim();
-    return rim ? beyond(rim, hubRadius() * 0.7, Math.max(hubRadius(), hubSpread())) : figurePx * FIGURE_REACH + HUB.out;
+    return rim ? beyond(rim, hubRadius() * 0.7, Math.max(hubRadius(), hubSpread())) : core() + HUB.out;
   };
   /** How far out the figure, the rings and what circles round it reach. */
   const hubReach = (time: number) => {
     const rim = hubRim();
-    if (!rim) return figurePx * FIGURE_REACH + hubWidth();
+    if (!rim) return core() + hubWidth();
     const { pulls, services, onRun } = crowd(scene.center, 0, time);
     const room = Math.max(
       inHub() ? Math.max(hubRadius(), hubSpread()) : 0,
@@ -1689,7 +1694,7 @@ export function createEngine(
       for (const { pull, x, y, outward, bare } of ridden) show(pull, x, y, outward, bare);
       // With symbols or rings round the figure the diamonds share their circle; `circling` adds its own gap.
       const ringed = !!hubRim();
-      const inner = ringed || inHub() ? hubCircle() - 16 / view.scale : figurePx * FIGURE_REACH;
+      const inner = ringed || inHub() ? hubCircle() - 16 / view.scale : core();
       const round = crowd(scene.center, inHub(), now);
       const run = round.onRun ? circled.findLast((run) => run.owner === scene.center?.key) : undefined;
       for (const spot of circling(round, middle.x, middle.y, inner, now, pace, run))
@@ -1712,7 +1717,8 @@ export function createEngine(
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const robot = { x: view.width / 2, y: view.top + view.height / 2, r: figurePx * FIGURE_REACH * view.scale };
-    drawMobile(ctx, mobile, flights(mobile.pushes, now), robot, small ? SMALL_PHONE : PHONE, now);
+    const flying = flights(mobile.pushes, now);
+    drawMobile(ctx, mobile, flying, robot, small, moon(mobile, flying.length > 0, now), now, still);
     ctx.restore();
   }
 
@@ -1730,7 +1736,10 @@ export function createEngine(
     );
     ctx.save();
     ctx.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
-    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height) / s, now, turns);
+    // Under the phone's ring, so that no line runs through it.
+    const phone = scene.mobile && handset();
+    const clear = phone ? (phone.drop + phone.ry + phone.size / 2 + 4) / s : 0;
+    drawMail(ctx, post(mail, now), bodies, middle, Math.min(view.width, view.height) / s, now, turns, clear);
     ctx.restore();
   }
 
