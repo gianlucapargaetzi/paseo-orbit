@@ -858,3 +858,9 @@ test("on the ring of two sessions each one without steps is a diamond", () => {
   // A single build of a workflow is no diamond itself, its steps long over included.
   assert.deepEqual(dots({ state: DONE, steps: 0 }), []);
 });
+
+for (const view of VIEWS)
+  test(`${view}: a build and its review show the pull request once`, () => {
+    shown(view, { pull: "open", also: ["Review #5"] });
+    assert.equal(texts.filter((t) => t.text === "#12").length, 1);
+  });

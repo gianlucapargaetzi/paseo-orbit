@@ -157,8 +157,8 @@ export function buildsOf(node: Node): Build[] {
       const agents = attempts
         .flatMap((attempt) => {
           const steps = attempt.children.filter((c) => c.step);
-          // `stepped`: it had steps, long over.
-          return steps.length || attempt.stepped || attempts.length === 1 ? steps : [{ ...attempt, shard: true }];
+          // `stepped`: it had steps, long over. What else it has rides on the ring by itself.
+          return steps.length || attempt.stepped || attempts.length === 1 ? steps : [{ ...attempt, shard: true, pulls: undefined, tools: undefined }];
         })
         .slice(-PLACES);
       // Whatever any attempt still has, the active ones first.
