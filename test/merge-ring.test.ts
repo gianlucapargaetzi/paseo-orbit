@@ -14,6 +14,8 @@ const build = (state: "open" | "merged"): Node => ({
   open: { serverId: "h" },
   children: [],
   issue: 2,
+  // With workflow steps: a plain build has no ring.
+  stepped: true,
   pulls: [{ number: 2, title: "t", state, checks: "none", url: "u" }],
 });
 

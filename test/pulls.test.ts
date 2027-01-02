@@ -62,6 +62,23 @@ test("a checkout on the wip branch of its issue still holds it", () => {
   assert.deepEqual(tree.slice(6).map((n) => n.name), ["#18 t"]);
 });
 
+test("a pull request finds the build of an issue it closes, its branch naming another or none", () => {
+  const closes = (number: number, branch: string, ...issues: number[]) => ({ ...pull(number, branch), closes: issues });
+  const built = node("b", "Build #31: double save", { project: "shop" });
+  const numbered = node("n", "Build #32", { project: "shop", issue: 32 });
+  const named = node("m", "#33 totals", { project: "shop" });
+  const branch = node("c", "Build #50", { project: "shop" });
+  const other = node("o", "Build #31", { project: "blog" });
+  const tree = attachPulls(
+    [built, numbered, named, branch, other],
+    [closes(40, "feat/x", 31, 32), closes(41, "feat/y", 32), closes(42, "feat/z", 33), closes(43, "feat/50-a", 31), closes(44, "feat/w", 3)],
+    new Map(),
+    "h",
+  );
+  assert.deepEqual([built, numbered, named, branch, other].map((n) => n.pulls?.map((p: any) => p.number)), [[40], [41], [42], [43], undefined]);
+  assert.deepEqual(tree.slice(5).map((n) => n.name), ["#44 t"]);
+});
+
 const GREEN = "#3fb950";
 
 test("a draft is not green, whatever its checks", () => {

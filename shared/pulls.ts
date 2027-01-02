@@ -11,6 +11,8 @@ const pull = z.object({
   checks: z.string(),
   url: z.string(),
   branch: z.string(),
+  /** The issues of its repository it closes, as GitHub links them. */
+  closes: z.array(z.number()).optional(),
   /** When it was merged or closed. */
   doneAt: z.number().optional(),
 });

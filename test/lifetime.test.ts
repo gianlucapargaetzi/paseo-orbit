@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildTree, dropIdle, dropMerged, type Fate, type HostData, type Node, onlyActive, type Session } from "../client/model.ts";
+import { buildTree, dropDonePulls, dropIdle, dropMerged, type Fate, type HostData, type Node, onlyActive, type Session } from "../client/model.ts";
 import { withFates } from "../client/opened.ts";
 import type { RepoPull } from "../shared/pulls.ts";
 
@@ -122,18 +122,26 @@ test("a chat is not taken away by the merge of the pull request it opened", () =
 const plain = (id: string, issue: number) => build(id, issue, { subagents: [], created: ["u40"] });
 const leadPulls = (tree: readonly Node[]) => tree.find((n) => n.key === "h:lead")!.pulls?.map((p) => p.state);
 
-test("a done plain build's pull request is its lead's, and goes once merged, for good", () => {
+test("a done plain build's merged pull request stays round its lead for the keep-merged time", () => {
   const fates = new Map<string, Fate>();
   const open = dropMerged(buildTree([host([plain("b", 31)], { pulls: [pull("open")] })], "h"), fates);
   assert.deepEqual([keys(open), leadPulls(open)], [["lead"], ["open"]]);
   const parting = new Map<string, number | null>();
-  const merged = (now: number) =>
-    dropMerged(buildTree([host([plain("b", 31)], { pulls: [pull("merged", { doneAt: NOW })] })], "h"), fates, { now, parting, hidden: false });
-  // Long enough to burst, as on a ring.
-  assert.deepEqual(leadPulls(merged(NOW)), ["merged"]);
+  /** As the views build it. */
+  const merged = (now: number) => {
+    const tree = buildTree([host([plain("b", 31)], { pulls: [pull("merged", { doneAt: NOW })] })], "h");
+    return dropDonePulls(dropMerged(tree, fates, { now, keep: HOUR, parting, hidden: false }), HOUR, now);
+  };
+  for (const later of [0, HOUR - 1]) assert.deepEqual([keys(merged(NOW + later)), leadPulls(merged(NOW + later))], [["lead"], ["merged"]]);
   assert.deepEqual([keys(merged(NOW + HOUR)), leadPulls(merged(NOW + HOUR))], [["lead"], undefined]);
   // GitHub no longer lists it: no ring comes back.
   assert.deepEqual(keys(dropMerged(buildTree([host([plain("b", 31)])], "h"), fates)), ["lead"]);
+});
+
+test("what a merged plain build started itself stays, its pull request round the lead", () => {
+  const review = session("r", { parentId: "b", unread: true });
+  const tree = dropMerged(buildTree([host([plain("b", 31), review], { pulls: [pull("merged", { doneAt: NOW })] })], "h"), new Map(), { now: NOW + HOUR });
+  assert.deepEqual([keys(tree), leadPulls(tree)], [["lead", "r"], ["merged"]]);
 });
 
 test("what became of a build is kept on this device", () => {
