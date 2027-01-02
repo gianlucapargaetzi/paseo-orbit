@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { gapOf, project, ringPoints, seatAngle, type Gyro } from "../client/gyro.ts";
 import { absorbing, beyond, layout, type Layout, type Placed } from "../client/layout.ts";
+
+/** Whether a point lies on a ring, as it shows. */
+const onRing = (g: Gyro, p: { x: number; y: number }) => Math.min(...ringPoints(g, 1440).map((q) => Math.hypot(q.x - p.x, q.y - p.y))) < 0.5;
 
 const node = (key: string, children: any[] = [], kind = "session") => ({ key, name: key, kind, children }) as any;
 const step = (key: string, run: string) => ({ key, name: key, kind: "subagent", step: true, run, children: [] }) as any;
@@ -27,8 +31,13 @@ test("no two shapes overlap, nor the figure, at any time", () => {
       const { spots } = at(box, now);
       const all = [{ x: 0, y: 0, r: 60 } as Placed, ...spots.values()];
       for (let i = 0; i < all.length; i++)
-        for (let j = i + 1; j < all.length; j++)
+        for (let j = i + 1; j < all.length; j++) {
+          // A step's tilted ring passes in front of its session and behind it, and on an edge
+          // its row draws together; all of that stays within what is kept for the session.
+          const own = (a: Placed, b: Placed) => !!a.node?.step && (b.key === a.key.split("/")[0] || (b.node?.step && b.key.split("/")[0] === a.key.split("/")[0]));
+          if (own(all[i]!, all[j]!) || own(all[j]!, all[i]!)) continue;
           assert.ok(apart(all[i]!, all[j]!), `${box} at ${now}: ${all[i]!.key} and ${all[j]!.key}`);
+        }
     }
 });
 
@@ -120,14 +129,31 @@ test("all that circles a body divides the circle evenly, what is drawn elsewhere
 
 test("a run's steps circle their session and keep together", () => {
   const body = node("s", [step("s/a", "run"), step("s/b", "run")]);
-  const angles = (now: number) => {
-    const { spots } = at("full", now, [body]);
+  for (const now of [0, 3500]) {
+    const { spots, runs } = at("full", now, [body]);
+    const [run] = runs;
     const centre = spots.get("s")!;
-    return ["s/a", "s/b"].map((key) => Math.atan2(spots.get(key)!.y - centre.y, spots.get(key)!.x - centre.x));
-  };
-  const [before, after] = [angles(0), angles(3500)];
-  assert.ok(Math.abs(after[0]! - before[0]! - 1) < 1e-6);
-  assert.ok(Math.abs(after[1]! - after[0]! - (before[1]! - before[0]!)) < 1e-6);
+    for (const spot of run!.steps) assert.ok(onRing(run!.gyro, spot));
+    const [a, b] = run!.steps.map((spot) => spot.angle);
+    assert.ok(Math.abs(b! - a! - gapOf(run!.radius, run!.item)) < 1e-6);
+    // The row shows where its seat is, which circles at half a radian a second.
+    const middle = project(run!.gyro, (a! + b!) / 2);
+    const turn = Math.atan2(middle.y - centre.y, middle.x - centre.x) - seatAngle(0, 1, now);
+    assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 1e-6, `${turn}`);
+  }
+});
+
+test("the workflows round one shape are spaced 360/N apart", () => {
+  const lead = node("s", [step("a", "one"), build("b1", 1, 1), build("b2", 2, 1)]);
+  const { runs, builds, spots } = at("full", 5000, [lead]);
+  const centre = spots.get("s")!;
+  const toward = (p: { x: number; y: number }) => Math.atan2(p.y - centre.y, p.x - centre.x);
+  const found = [toward(runs[0]!.steps[0]!), ...builds.map((ring) => toward(ring.dots[0]!))];
+  assert.equal(found.length, 3);
+  for (let i = 1; i < 3; i++) {
+    const turn = found[i]! - found[i - 1]! - (Math.PI * 2) / 3;
+    assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 1e-6, `${found}`);
+  }
 });
 
 test("sessions keep as far apart as what circles them reaches", () => {
@@ -296,7 +322,7 @@ test("a lead has one ring per issue, in the order of the issue numbers, and no b
       const lead = spots.get("lead")!;
       for (const ring of builds) {
         assert.deepEqual([ring.x, ring.y], [lead.x, lead.y]);
-        for (const dot of ring.dots) assert.ok(Math.abs(Math.hypot(dot.x - ring.x, dot.y - ring.y) - ring.radius) < 1e-6);
+        for (const dot of ring.dots) assert.ok(onRing(ring.gyro, dot));
       }
     }
 });
@@ -372,7 +398,7 @@ test("subagents, tasks and tools ride on their build's ring, each by its toggle,
     assert.equal(ring.pulls.length, 1);
     // All on the ring, no two in one place, and none of it a shape or symbol of the lead.
     const riders = [...ring.dots, ...ring.leaves, ...ring.sums, ...ring.services, ...ring.pulls];
-    for (const rider of riders) assert.ok(Math.abs(Math.hypot(rider.x - ring.x, rider.y - ring.y) - ring.radius) < 1e-6);
+    for (const rider of riders) assert.ok(onRing(ring.gyro, rider));
     assert.equal(new Set(riders.map((rider) => `${rider.x.toFixed(3)} ${rider.y.toFixed(3)}`)).size, riders.length);
     assert.deepEqual([...spots.keys()], ["lead"]);
     assert.deepEqual(sums, []);

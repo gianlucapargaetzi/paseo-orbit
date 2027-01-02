@@ -52,9 +52,11 @@ const keys = (nodes: readonly Node[]): string[] =>
 const shown = (data: HostData, fates = new Map<string, Fate>()) =>
   keys(dropIdle(dropMerged(buildTree([data], "h"), fates), HOUR, NOW));
 
-test("a finished ring stays while its pull request is open, however long it was idle", () => {
-  assert.deepEqual(shown(host([build("b", 31)], { pulls: [pull("open")] })), ["lead", "b"]);
-  assert.deepEqual(shown(host([build("b", 31)], { pulls: [pull("draft")] })), ["lead", "b"]);
+test("a finished ring leaves its open pull request round the lead, however long it was idle", () => {
+  for (const state of ["open", "draft"]) {
+    const tree = dropMerged(buildTree([host([build("b", 31)], { pulls: [pull(state)] })], "h"), new Map());
+    assert.deepEqual([shown(host([build("b", 31)], { pulls: [pull(state)] })), leadPulls(tree)], [["lead"], [state]]);
+  }
 });
 
 test("a finished ring goes once its pull request is merged, an unread answer or not", () => {
@@ -102,9 +104,9 @@ test("what a merged build started itself stays", () => {
   assert.deepEqual(shown(host([build("b", 31), review], { pulls: [pull("merged")] })), ["lead", "r"]);
 });
 
-test("a ring shared by retries is held and taken away as one", () => {
+test("a ring shared by retries goes as one", () => {
   const retries = [build("b1", 31, { created: ["u40"] }), build("b2", 31)];
-  assert.deepEqual(shown(host(retries, { pulls: [pull("open", { branch: "feat/x" })] })), ["lead", "b2", "b1"]);
+  assert.deepEqual(shown(host(retries, { pulls: [pull("open", { branch: "feat/x" })] })), ["lead"]);
   assert.deepEqual(shown(host(retries, { ended: [pull("merged", { branch: "feat/x" })] })), ["lead"]);
 });
 
@@ -126,11 +128,10 @@ test("a done plain build's merged pull request stays round its lead for the keep
   const fates = new Map<string, Fate>();
   const open = dropMerged(buildTree([host([plain("b", 31)], { pulls: [pull("open")] })], "h"), fates);
   assert.deepEqual([keys(open), leadPulls(open)], [["lead"], ["open"]]);
-  const parting = new Map<string, number | null>();
   /** As the views build it. */
   const merged = (now: number) => {
     const tree = buildTree([host([plain("b", 31)], { pulls: [pull("merged", { doneAt: NOW })] })], "h");
-    return dropDonePulls(dropMerged(tree, fates, { now, keep: HOUR, parting, hidden: false }), HOUR, now);
+    return dropDonePulls(dropMerged(tree, fates), HOUR, now);
   };
   for (const later of [0, HOUR - 1]) assert.deepEqual([keys(merged(NOW + later)), leadPulls(merged(NOW + later))], [["lead"], ["merged"]]);
   assert.deepEqual([keys(merged(NOW + HOUR)), leadPulls(merged(NOW + HOUR))], [["lead"], undefined]);
@@ -140,7 +141,7 @@ test("a done plain build's merged pull request stays round its lead for the keep
 
 test("what a merged plain build started itself stays, its pull request round the lead", () => {
   const review = session("r", { parentId: "b", unread: true });
-  const tree = dropMerged(buildTree([host([plain("b", 31), review], { pulls: [pull("merged", { doneAt: NOW })] })], "h"), new Map(), { now: NOW + HOUR });
+  const tree = dropMerged(buildTree([host([plain("b", 31), review], { pulls: [pull("merged", { doneAt: NOW })] })], "h"), new Map());
   assert.deepEqual([keys(tree), leadPulls(tree)], [["lead", "r"], ["merged"]]);
 });
 

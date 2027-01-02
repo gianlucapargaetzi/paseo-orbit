@@ -54,11 +54,11 @@ function Mini({
   /** How long a merged pull request stays, in milliseconds. */
   const keep = (Number(settings.keepMerged) || 3) * 60_000;
   const all = useMemo(
-    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates, { keep })),
-    [hosts, screenHost, keep],
+    () => withFates((fates) => dropMerged(dropFinished(buildTree(hosts, screenHost), seenWorking, Date.now()), fates, { pulls: settings.pullRequests })),
+    [hosts, screenHost, settings.pullRequests],
   );
   const scene = useMemo(() => {
-    const { bodies, center } = sidebarShapes(all, keep, Number(settings.hideIdle) * 60_000, Date.now());
+    const { bodies, center } = sidebarShapes(all, keep, Number(settings.hideIdle) * 60_000, Date.now(), settings.pullRequests);
     return {
       bodies,
       center,
