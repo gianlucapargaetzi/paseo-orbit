@@ -1,11 +1,11 @@
 // Messages and open questions between a director and its project leads: what is one, whom a
 // question is for, and when each animation runs. No React, no DOM.
 
-export const TRAVEL_MS = 3960;
-export const ARRIVE_MS = 2111;
+export const TRAVEL_MS = 1980;
+export const ARRIVE_MS = 1056;
 /** How long a message's arrival lights up the lead. */
-export const FLASH_MS = 900;
-export const DISSOLVE_MS = 2600;
+export const FLASH_MS = 450;
+export const DISSOLVE_MS = 1300;
 /** A message read from history older than this was not just sent. */
 export const FRESH_MS = 15_000;
 /** A longer gap between two frames means the view was not on screen. */
