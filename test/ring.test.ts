@@ -819,7 +819,7 @@ for (const view of VIEWS) {
   });
 }
 
-test("a shard and its helper stay inside the rings of the other issues", () => {
+test("a shard and its helper stay outside the rings of the other issues, the helper by its shard", () => {
   const ran = workflowSteps({ "orbit.steps": [{ id: "0", label: "s", run: "r", state: "running", going: true }] }, "running");
   const sessions = [
     member({ id: "lead", role: "project-lead" }),
@@ -832,8 +832,10 @@ test("a shard and its helper stay inside the rings of the other issues", () => {
   assert.deepEqual([ring!.issue, more.length], [7, 0]);
   for (const key of ["a:build", "a:build/sub"]) {
     const spot = out.spots.get(key)!;
-    assert.ok(Math.hypot(spot.x - ring!.x, spot.y - ring!.y) + spot.r < ring!.radius, key);
+    assert.ok(Math.hypot(spot.x - ring!.x, spot.y - ring!.y) - spot.r > ring!.reach, key);
   }
+  const [shard, helper] = [out.spots.get("a:build")!, out.spots.get("a:build/sub")!];
+  assert.ok(Math.hypot(helper.x - shard.x, helper.y - shard.y) < Math.hypot(helper.x - ring!.x, helper.y - ring!.y) - ring!.reach + shard.r);
 });
 
 test("the pull request of a working plain build circles its lead, as when it is done", () => {

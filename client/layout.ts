@@ -15,6 +15,8 @@ const MAX_RUNS = 3;
 export const DOT = 0.45;
 /** Room between a disc and the edge, for a shape that grows while it flashes. */
 const EDGE = 10;
+/** Room between the outermost ring and all that is on none, in steps: well over what parts two rings. */
+const AIR = 2;
 /** Room that stays empty between the figure and every disc. */
 const CLEAR = 14;
 /** Below this scale no room is kept for the numbers of pull requests. */
@@ -66,8 +68,12 @@ export type BuildRing = {
 };
 /** One symbol for several of a kind; tools have no nodes, only a count. */
 export type Sum = { owner: string; kind: Kind; members: Node[]; count: number; x: number; y: number; r: number };
-/** Whether room for pull request numbers ran out, how many places a shape's leaves and symbols take, and the radius of their circle. */
-export type Size = { bare: boolean; moons: number; ring: number };
+/**
+ * Whether room for pull request numbers ran out, how many places a shape's leaves and symbols
+ * take, the radius of their circle where there are symbols, and with rings the radius of the
+ * circle outside them that all on no ring shares (else 0).
+ */
+export type Size = { bare: boolean; moons: number; ring: number; clear: number };
 type Spring = { x: number; v: number };
 type Point = { x: number; y: number };
 /** What is left of a jump, round what the shape circles, and where it was last shown. */
@@ -94,10 +100,10 @@ export type Input = {
   /** The pull requests that ride on a build's ring, and the room they take. */
   pulls?(build: Build, bare: boolean): Room & { count: number };
   /**
-   * How far out those reach, for a body of radius `own` whose runs reach `run`; 0 without any.
-   * `ring` is the circle of its symbols, 0 without one.
+   * How far out those reach, for a body of radius `own`; 0 without any. `ring` is the circle of
+   * its symbols, `clear` the one outside its rings, each 0 without one.
    */
-  outer?(node: Node, own: number, run: number, bare: boolean, ring: number): number;
+  outer?(node: Node, own: number, bare: boolean, ring: number, clear: number): number;
   /** Milliseconds since the last frame; without, everything is placed at once. */
   elapsed?: number;
 };
@@ -108,6 +114,8 @@ type Shape = {
   leaves: Node[];
   sums: Summary["sums"];
   leafRing: number;
+  /** `leafRing` where that is outside rings, else 0. */
+  clear: number;
   runs: { run: string; radius: number; steps: Node[] }[];
   builds: { build: Build; riders: Riders; radius: number; marks: Marks }[];
   kids: Shape[];
@@ -142,6 +150,12 @@ export function shownMoons(node: Node, max: number) {
   const picked = new Set([...all].sort((a, b) => active(b) - active(a)).slice(0, max));
   return all.filter((c) => picked.has(c));
 }
+
+/**
+ * The circle for all that is on no ring, round rings that reach `rim`: past it by room enough not
+ * to be taken for theirs, and by `half` of what lies on it. `step` is a step's radius.
+ */
+export const beyond = (rim: number, step: number, half: number) => rim + AIR * step + half;
 
 /** A node's builds, one for each issue, in the order of their numbers. */
 export function buildsOf(node: Node): Build[] {
@@ -301,7 +315,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
   const { leaves, runs: circles, sums } = summarise(leavesOf(node), runsOf(node), input.tools?.(node) ?? 0, input.summed);
-  // A shard with something round it keeps that off its lead's body.
+  // A shard with something round it keeps that off its lead's body, and off its rings.
   const spread = Math.max(
     0,
     ...leaves
@@ -311,16 +325,13 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
         return has.leaves.length || has.sums.length || input.extra?.(leaf, bare) ? step * (NEAR + TINY) : 0;
       }),
   );
-  const leafRing = Math.max(own + (sums.length ? u * SUM : step) + 5 * u, spread ? own * 1.4 + spread : 0);
+  // The workflows are innermost: its own runs, then one ring for each build.
   const runs = circles.map(([run, steps], i) => ({
     run,
-    radius: leafRing + (i + (leaves.length ? 1 : 0)) * (2 * step + 3 * u),
+    radius: own + step + 5 * u + i * (2 * step + 3 * u),
     steps,
   }));
-  const outer = runs.at(-1)?.radius ?? (leaves.length || sums.length ? leafRing : 0);
-  const edge = Math.max(spread && leafRing + spread, outer ? outer + (sums.length && !runs.length ? u * SUM : step) : own);
-  const reach = Math.max(edge, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0, bare, sums.length ? leafRing : 0) ?? 0);
-  // Build rings go round all else of the lead, one outside the other.
+  const circled = runs.length ? runs.at(-1)!.radius + step : 0;
   const agent = agentRadius(u, input.summed);
   const rings = issues.map((build) => {
     const pull = input.pulls?.(build, bare);
@@ -328,28 +339,37 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
     const marks = { dot: agent, leaf: step, sum: u * SUM, pull };
     return { build, riders, marks, room: roomOf(riders, marks) };
   });
-  const radii = ringRadii(rings.map((ring) => ring.room), reach + 3 * u + agent, 2 * agent + 3 * u, agent);
+  const radii = ringRadii(rings.map((ring) => ring.room), (circled || own) + 3 * u + agent, 2 * agent + 3 * u, agent);
   const builds = rings.map(({ build, riders, marks }, i) => ({ build, riders, marks, radius: radii[i]! }));
-  const local = rings.length ? radii.at(-1)! + rings.at(-1)!.room.out : reach;
-  if (!kids.length) return { node, own, leaves, sums, leafRing, runs, builds, kids, orbit: 0, shift: 0, bare, r: local };
+  const rim = rings.length ? radii.at(-1)! + rings.at(-1)!.room.out : circled;
+  // All else goes round outside them; without any it stays close.
+  const half = sums.length ? u * SUM : step;
+  const leafRing = rim
+    ? beyond(rim, step, Math.max(half, spread))
+    : Math.max(own + half + 5 * u, spread ? own * 1.4 + spread : 0);
+  const clear = rim ? leafRing : 0;
+  const filled = leaves.length || sums.length;
+  const edge = Math.max(spread && leafRing + spread, filled ? leafRing + half : rim || own);
+  const local = Math.max(edge, input.outer?.(node, own * (input.trim ?? 1), bare, sums.length ? leafRing : 0, clear) ?? 0);
+  if (!kids.length) return { node, own, leaves, sums, leafRing, clear, runs, builds, kids, orbit: 0, shift: 0, bare, r: local };
 
   const inner = local + u;
   const widest = Math.max(...kids.map((kid) => kid.r));
   // Side by side instead of all round: a chain of sessions grows by one disc a step, not two.
   if (kids.length === 1)
-    return { node, own, leaves, sums, leafRing, runs, builds, kids, orbit: inner + widest, shift: widest, bare, r: inner + widest + u };
+    return { node, own, leaves, sums, leafRing, clear, runs, builds, kids, orbit: inner + widest, shift: widest, bare, r: inner + widest + u };
   const orbit = Math.max(
     inner + widest,
     kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
   );
-  return { node, own, leaves, sums, leafRing, runs, builds, kids, orbit, shift: 0, bare, r: orbit + widest + 2 * u };
+  return { node, own, leaves, sums, leafRing, clear, runs, builds, kids, orbit, shift: 0, bare, r: orbit + widest + 2 * u };
 }
 
 /** Sessions of one workspace, together round a point with nothing on it. */
 function couple(node: Node, kids: Shape[], u: number, bare: boolean): Shape {
   const widest = Math.max(...kids.map((kid) => kid.r));
   const orbit = (widest + u) / Math.sin(Math.PI / kids.length);
-  return { node, own: 0, leaves: [], sums: [], leafRing: 0, runs: [], builds: [], kids, orbit, shift: 0, bare, r: orbit + widest };
+  return { node, own: 0, leaves: [], sums: [], leafRing: 0, clear: 0, runs: [], builds: [], kids, orbit, shift: 0, bare, r: orbit + widest };
 }
 
 /**
@@ -444,7 +464,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   const beside = (node: Node, x: number, y: number, step: number) => {
     const { leaves, sums } = helpersOf(node, input.summed, input.tools?.(node) ?? 0);
     const moons = leaves.length + sums.length;
-    out.sizes.set(node.key, { bare: false, moons, ring: 0 });
+    out.sizes.set(node.key, { bare: false, moons, ring: 0, clear: 0 });
     const places = moons + (input.extra?.(node, false) ?? 0);
     const on = (i: number) => {
       const a = around(i, places, now);
@@ -467,7 +487,7 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     const spot = shape.own ? place(shape.node, x, y, shape.own * (input.trim ?? 1), angle + turn) : null;
     const step = target.unit * k * SIZE.step;
     const moons = shape.leaves.length + shape.sums.length;
-    out.sizes.set(shape.node.key, { bare: shape.bare, moons, ring: shape.sums.length ? shape.leafRing : 0 });
+    out.sizes.set(shape.node.key, { bare: shape.bare, moons, ring: shape.sums.length ? shape.leafRing : 0, clear: shape.clear });
     const places = moons + (input.extra?.(shape.node, shape.bare) ?? 0);
     const on = (i: number) => {
       const a = around(i, places, now);
