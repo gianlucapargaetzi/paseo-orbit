@@ -194,7 +194,7 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
     sessions: byId(h.sessions, (s) => s.id),
     workspaces: byId(h.workspaces, (w) => w.id),
   }));
-  const sessions = new Map<string, { session: Session; host: HostData; node: Node }>();
+  const sessions = new Map<string, Entry>();
   const workspaceNames = new Map<string, string>();
   const tabs = new Map<string, number>();
   const statuses = new Map<string, string>();
@@ -288,15 +288,29 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
     }
   }
 
-  deliver([...sessions.values()], projects);
+  const replaced = successors(sessions, projects);
+  deliver([...sessions.values()].filter((e) => !replaced.has(e.node.key)), projects);
 
   // Hang child sessions under their parents, which may be on another host.
-  const parentKey = ({ session, host }: { session: Session; host: HostData }) =>
+  const labelled = ({ session, host }: Entry) =>
     session.parentId ? keyOf(session.parentHost ?? host.serverId, session.parentId) : null;
-  const roots: { session: Session; host: HostData; node: Node }[] = [];
+  // What hung under a replaced lead hangs under the one replacing it.
+  const parentKey = (entry: Entry) => {
+    const up = labelled(entry);
+    // The old lead may have started the new one, which then stands on its own.
+    const seen = new Set<string>();
+    for (let at = up; at && !seen.has(at); at = sessions.has(at) ? labelled(sessions.get(at)!) : null) {
+      if (replaced.get(at) === entry.node.key) return null;
+      seen.add(at);
+    }
+    return up && (replaced.get(up) ?? up);
+  };
+  const roots: Entry[] = [];
   /** What a director started: it waits for them, but none of them hangs under it. */
   const startedBy = new Map<Node, Node[]>();
   for (const entry of sessions.values()) {
+    // A replaced lead is placed below, round the one replacing it.
+    if (replaced.has(entry.node.key)) continue;
     const seen = new Set([entry.node.key]);
     let up = parentKey(entry);
     while (up && sessions.has(up) && !seen.has(up)) {
@@ -340,6 +354,14 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
 
   // After the waiting is settled: a lead did not start these, so it does not wait for them.
   const adopted = adopt(roots, projects);
+  // A replaced lead is an ordinary session of the new one, and a closed one is gone unless it needs you.
+  for (const [key, winner] of replaced) {
+    const { session, host, node } = sessions.get(key)!;
+    if (session.status === "closed" && !session.waiting && !session.unread) continue;
+    node.role = null;
+    node.badge = undefined;
+    adopted.set(node, { lead: sessions.get(winner)!.node, workspace: keyOf(host.serverId, session.workspaceId ?? "") });
+  }
   for (const [node, { lead, workspace }] of adopted) {
     lead.children.push(node);
     // Its workspace may not be a node any more, so a pull request of its branch finds it here.
@@ -393,13 +415,44 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
   return attachPulls(top, hosts.flatMap((h) => h.pulls ?? []), checkouts, screenHost, hosts.flatMap((h) => h.ended ?? []));
 }
 
+type Entry = { session: Session; host: HostData; node: Node };
+
+const projectNames = (projects: Map<string, string>) => new Map([...projects.values()].map((name) => [name.toLowerCase(), name]));
+/** The repository a lead's scope names, without its owner. */
+const repoOf = (session: Session) => session.scope?.split("/").pop()!.toLowerCase();
+const started = (node: Node) => Date.parse(node.info?.createdAt ?? "") || 0;
+
+/**
+ * The leads that are not the one of their project, each with the key of the one that is: a live one
+ * before a closed one, then the newest, across all hosts. Decided here, so that there is never a
+ * second lead while the old one waits to be relabelled or archived.
+ */
+function successors(sessions: Map<string, Entry>, projects: Map<string, string>): Map<string, string> {
+  const names = projectNames(projects);
+  const closed = (e: Entry) => Number(e.session.status === "closed");
+  const winners = new Map<string, string>();
+  const replaced = new Map<string, string>();
+  const leads = [...sessions.values()]
+    .filter((e) => e.session.role === "project-lead")
+    .sort((a, b) => closed(a) - closed(b) || started(b.node) - started(a.node));
+  for (const { session, host, node } of leads) {
+    const repo = repoOf(session);
+    // A scope of a project nobody has open still tells its leads apart.
+    const project = (names.get(repo ?? "") ?? repo ?? projects.get(keyOf(host.serverId, session.workspaceId ?? "")))?.toLowerCase();
+    if (!project) continue;
+    const winner = winners.get(project);
+    if (winner) replaced.set(node.key, winner);
+    else winners.set(project, node.key);
+  }
+  return replaced;
+}
+
 /**
  * The sessions nobody started, by the lead of their project. A lead looks after the project its
  * scope names, which need not be the one it sits in, else after that of its workspace.
  */
-function adopt(roots: readonly { session: Session; host: HostData; node: Node }[], projects: Map<string, string>) {
-  const names = new Map([...projects.values()].map((name) => [name.toLowerCase(), name]));
-  const started = (node: Node) => Date.parse(node.info?.createdAt ?? "") || 0;
+function adopt(roots: readonly Entry[], projects: Map<string, string>) {
+  const names = projectNames(projects);
   const leads = roots
     .filter((r) => r.session.role === "project-lead")
     // A running one before a closed one, then the newest.
@@ -408,8 +461,7 @@ function adopt(roots: readonly { session: Session; host: HostData; node: Node }[
       host,
       node,
       project:
-        names.get(session.scope?.split("/").pop()!.toLowerCase() ?? "") ??
-        projects.get(keyOf(host.serverId, session.workspaceId ?? "")),
+        names.get(repoOf(session) ?? "") ?? projects.get(keyOf(host.serverId, session.workspaceId ?? "")),
     }));
   const adopted = new Map<Node, { lead: Node; workspace: string }>();
   for (const { session, host, node } of roots) {
@@ -424,7 +476,7 @@ function adopt(roots: readonly { session: Session; host: HostData; node: Node }[
 }
 
 /** Gives every director its mail with the project leads. */
-function deliver(all: { session: Session; host: HostData; node: Node }[], projects: Map<string, string>) {
+function deliver(all: Entry[], projects: Map<string, string>) {
   const leads = all
     .filter((e) => e.session.role === "project-lead")
     .map(({ session, host, node }) => {
