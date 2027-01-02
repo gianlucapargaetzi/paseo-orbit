@@ -9,20 +9,21 @@ type Pt = { x: number; y: number };
 type Dp = Pt & { z?: number; v?: number };
 type Path = (k: number) => Dp;
 const TAU = Math.PI * 2;
-const rgb = (c: string, a: number) => `rgba(${c},${Math.max(0, Math.min(1, a))})`;
+/** The colour `c`, as `r,g,b`, at strength `a`. */
+export const rgba = (c: string, a: number) => `rgba(${c},${Math.max(0, Math.min(1, a))})`;
 const clamp = (k: number) => Math.max(0, Math.min(1, k));
 const ease = (k: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(k));
 const swell = (k: number) => Math.sin(Math.PI * clamp(k));
 export function glow(ctx: any, x: number, y: number, r: number, c: string, a: number) {
   if (r <= 0 || a <= 0) return;
   const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, rgb(c, a)); g.addColorStop(1, rgb(c, 0));
+  g.addColorStop(0, rgba(c, a)); g.addColorStop(1, rgba(c, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
 }
 export function dot(ctx: any, p: Pt, r: number, c: string, a: number) {
   if (r <= 0 || a <= 0) return;
   glow(ctx, p.x, p.y, r * 4, c, a * 0.4);
-  ctx.fillStyle = rgb(c, a); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+  ctx.fillStyle = rgba(c, a); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
 }
 /** Ease out. */
 const out3 = (k: number) => 1 - (1 - clamp(k)) ** 3;
@@ -113,7 +114,7 @@ function moons(ctx: any, path: Path, k: number, c: string) {
       const u = k - (h.tail * i) / 36;
       if (u < 0) break;
       const q = moonAt(path, u, m), f = 1 - i / 36;
-      ctx.strokeStyle = rgb(c, 0.9 * fade * f ** 1.5 * (0.65 + 0.35 * q.z!) * (q.v ?? 1)); ctx.lineWidth = (0.5 + 2.3 * f) * (1 + 0.4 * q.z!);
+      ctx.strokeStyle = rgba(c, 0.9 * fade * f ** 1.5 * (0.65 + 0.35 * q.z!) * (q.v ?? 1)); ctx.lineWidth = (0.5 + 2.3 * f) * (1 + 0.4 * q.z!);
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke();
       last = q;
     }
@@ -132,7 +133,7 @@ function dust(ctx: any, b: P, c: string, k: number) {
     const p = { x: b.x + Math.cos(g) * dist, y: b.y + Math.sin(g) * dist };
     const al = glowing * (1 - f) ** 1.2 * clamp(k * 15) * (0.7 + 0.3 * Math.sin(k * 30 + i * 2));
     const r = (0.7 + 1.5 * rnd(i + 2) ** 2) * size * (1 - 0.5 * f);
-    ctx.fillStyle = rgb(i % 6 ? c : "255,255,255", al); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+    ctx.fillStyle = rgba(i % 6 ? c : "255,255,255", al); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
     if (i % 5 === 0) glow(ctx, p.x, p.y, r * 5, c, 0.5 * al);
   }
 }
@@ -141,7 +142,7 @@ function flash(ctx: any, b: P, c: string, k: number) {
   const fade = (1 - k) ** 2;
   glow(ctx, b.x, b.y, b.r + 26, c, 0.75 * fade);
   glow(ctx, b.x, b.y, b.r, "255,255,255", 0.5 * fade);
-  ctx.strokeStyle = rgb(c, 0.9 * (1 - k)); ctx.lineWidth = 0.5 + 2 * (1 - k);
+  ctx.strokeStyle = rgba(c, 0.9 * (1 - k)); ctx.lineWidth = 0.5 + 2 * (1 - k);
   ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.6 + 34 * out3(k), 0, TAU); ctx.stroke();
 }
 // ---- the tether: one line, grown behind the moons ----
@@ -152,7 +153,7 @@ function tether(ctx: any, path: Path, c: string, t: number, to: number) {
   let p = path(0);
   for (let i = 1; i <= steps; i++) {
     const q = path((to * i) / steps);
-    ctx.strokeStyle = rgb(c, 0.3 * (q.v ?? 1)); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+    ctx.strokeStyle = rgba(c, 0.3 * (q.v ?? 1)); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
     p = q;
   }
   const u = (t * 0.14) % 1;
@@ -168,7 +169,7 @@ function dissolve(ctx: any, line: Path, c: string, k: number) {
     const u = i / 150, v = (i + 1) / 150;
     if (u < front) continue;
     const p = path(u), q = path(v);
-    ctx.strokeStyle = rgb(c, 0.4 * (q.v ?? 1)); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+    ctx.strokeStyle = rgba(c, 0.4 * (q.v ?? 1)); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
   }
   for (let i = 0; i < 220; i++) {
     const u = i / 220, age = (front - u - rnd(i) * 0.05) / 0.62;

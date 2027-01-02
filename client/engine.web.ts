@@ -5,7 +5,7 @@ import { seenStates } from "./opened";
 import { BURST_MS, dissolves, placed, watchEnds, pullColor } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
-import { gapOf, hueOf, orbitPath, ringPoints, project, gyro, type Gyro, type Point } from "./gyro";
+import { nameHash, gapOf, hueOf, orbitPath, ringPoints, project, gyro, type Gyro, type Point } from "./gyro";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
@@ -14,7 +14,7 @@ import { createPost, tethered, type Mail } from "./mail";
 import { drawMail, type Turns } from "./mail.web";
 import { createFlights, createMoon, type Mobile, phoneOrbit } from "./mobile";
 import { drawMobile } from "./mobile.web";
-import { helpersOf, NEAR, TINY, layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, runRing, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, beyond, type Build, type BuildRing, DOT } from "./layout";
+import { helpersOf, NEAR, TINY, layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, runRing, absorbing, buildsOf, buildRing, buildRings, helpersRound, ringRadii, beyond, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, ungroup, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -164,8 +164,6 @@ const LOOSE_SPEED = 48;
 const LOOSE_OFFSET = 16;
 /** Where they were, kept across views so they do not start over. */
 const motes = new Map<string, Mote>();
-const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
-const CHECK_COLORS: Record<string, string> = { success: "#3fb950", failure: "#f85149", pending: "#d29922" };
 
 export function createEngine(
   host: any,
@@ -275,7 +273,8 @@ export function createEngine(
   let hubShards: Node[] = [];
   /** Whether the figure is looking at a session by itself. */
   let gazing = false;
-  const tags = new Map<string, any>();
+  /** The one label, of what the pointer is on. */
+  let tag: any = null;
 
   function resize() {
     const width = host.clientWidth;
@@ -437,28 +436,9 @@ export function createEngine(
     for (const b of scene.bodies) orbit.setStatus(b.key, b.state === "working" ? "working" : "idle");
   }
 
-  function tagFor(id: string) {
-    let tag = tags.get(id);
-    if (!tag) {
-      tag = document.createElement("div");
-      Object.assign(tag.style, {
-        position: "absolute",
-        transform: "translateX(-50%)",
-        font: "12px system-ui, sans-serif",
-        textAlign: "center",
-        whiteSpace: "nowrap",
-      });
-      labels.appendChild(tag);
-      tags.set(id, tag);
-    }
-    return tag;
-  }
-
   /** `ring`: the card of a build's ring, where a click never looks inside. */
-  function card(node: Node, open: boolean, ring = false): string {
-    const short = node.name.length > 30 && !open ? `${node.name.slice(0, 29)}…` : node.name;
-    if (!open) return short;
-    const lines = [short.slice(0, 70), node.reason ?? STATE_WORDS[node.state]];
+  function card(node: Node, ring = false): string {
+    const lines = [node.name.slice(0, 70), node.reason ?? STATE_WORDS[node.state]];
     lines.push(...details(node, settings));
     if (node.unread) lines.push("finished, not read yet");
     if (node.role) lines.push(node.role);
@@ -469,8 +449,6 @@ export function createEngine(
     return lines.join("\n");
   }
 
-  /** What a finished one dissolves in: merged purple, closed red. */
-  const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
   /** Where the diamonds are drawn now, in canvas units, so that each can be clicked. */
   let pullHits: { left: number; right: number; y: number; url: string }[] = [];
   const inCanvas = (event: { clientX: number; clientY: number }) => {
@@ -512,12 +490,7 @@ export function createEngine(
       ctx.lineWidth = 1.4;
       // A little wider and narrower in turn, as a solid that turns.
       const wide = r * (0.45 + 0.3 * Math.abs(Math.cos(clockOf(time) / (node.state === "working" ? 400 : 1600) + k)));
-      ctx.beginPath();
-      ctx.moveTo(x, y - r);
-      ctx.lineTo(x + wide, y);
-      ctx.lineTo(x, y + r);
-      ctx.lineTo(x - wide, y);
-      ctx.closePath();
+      diamond(ctx, x, y, wide, r);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
@@ -543,12 +516,9 @@ export function createEngine(
 
   const see = (pull: Pull, time: number) => seePull(pull, time, settings.keepMerged === "0");
 
-  /** A diamond beside whoever's branch it is: the colour is its state and checks. */
-  /** `bare` is the radius of the body it circles where space is tight: a smaller diamond, the number away from the figure. */
-  function drawPull(ctx: any, pull: Pull, x: number, y: number, reach: number, time: number, outward?: number, bare?: number) {
+  /** A diamond at (`px`, `py`): the colour is its state and checks. `bare` is the radius of the body it circles where space is tight: a smaller diamond, the number away from the figure. */
+  function drawPull(ctx: any, pull: Pull, px: number, py: number, time: number, outward?: number, bare?: number) {
     const color = pullColor(pull);
-    const px = x + reach * 0.55 + 8;
-    const py = y - reach * 0.55;
     const r = Math.min(7 / view.scale, bare === undefined ? Infinity : bare * BARE.size);
     ctx.save();
     const k = (time - see(pull, time).burst) / BURST_MS;
@@ -578,12 +548,7 @@ export function createEngine(
     ctx.strokeStyle = color;
     ctx.fillStyle = color + "55";
     ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(px, py - size);
-    ctx.lineTo(px + size, py);
-    ctx.lineTo(px, py + size);
-    ctx.lineTo(px - size, py);
-    ctx.closePath();
+    diamond(ctx, px, py, size, size);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = color;
@@ -851,21 +816,16 @@ export function createEngine(
     const agent = hubRadius() * (diamonds ? 0.7 : 0.7 * DOT);
     // Innermost: round the figure, or round the circles of its own workflow.
     const from = (runs ? runsFrom() + (runs - 1) * RING_GAP : core() + HUB.out) + agent + 8;
-    const rings = builds.map((build) => {
-      const pull = pullRoom(build, false, time);
-      const riders = ridersOf(build, toggles(), toolCount, pull.count);
-      return { build, riders, marks: { dot: agent, leaf: hubRadius() * 0.7, sum: hubRadius(), pull } };
-    });
-    const rooms = rings.map(({ riders, marks }) => roomOf(riders, marks));
+    const rings = buildRings(builds, toggles(), toolCount, (build) => pullRoom(build, false, time), { dot: agent, leaf: hubRadius() * 0.7, sum: hubRadius() });
+    const rooms = rings.map((ring) => ring.room);
     // Sessions beside the rings need room further out.
     const around = inHub() || own.pulls.length || own.services.length ? 4 * hubRadius() : 0;
     const edge = Math.min(view.width, view.height) / view.scale / 2 - (scene.bodies.some((b) => !b.step) ? 60 : 12) - around;
     const extra = rooms.reduce((sum, room) => sum + room.in + room.out - 2 * agent, 0);
     const gap = builds.length > 1 ? Math.max(3, Math.min(diamonds ? BUILD_GAP.full : BUILD_GAP.dots, (edge - from - agent - extra) / (builds.length - 1))) : 0;
     const radii = ringRadii(rooms, from, gap, agent);
-    const own_runs = diamonds ? runsOf(center).length : 0;
     return rings.map(({ build, riders, marks }, i) =>
-      buildRing(build, riders, marks, center.key, 0, 0, radii[i]!, diamonds, time, { i: own_runs + i, of: own_runs + rings.length }, clockOf(time)),
+      buildRing(build, riders, marks, center.key, 0, 0, radii[i]!, diamonds, time, { i: runs + i, of: runs + rings.length }, clockOf(time)),
     );
   }
 
@@ -921,36 +881,52 @@ export function createEngine(
     return phase < 0.45 ? 1 : Math.max(0, 1 - (phase - 0.45) / 0.12);
   };
 
+  /** The outline of a diamond, `w` to each side and `h` up and down. */
+  function diamond(ctx: any, x: number, y: number, w: number, h: number) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - h);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x, y + h);
+    ctx.lineTo(x - w, y);
+    ctx.closePath();
+  }
+
+  /** A disc filled from its middle out with the colours of `stops`. */
+  function glow(ctx: any, x: number, y: number, radius: number, stops: [number, string][]) {
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    for (const [at, color] of stops) gradient.addColorStop(at, color);
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   /** A red light behind what waits for you: no outline, only glow. */
   function drawLight(ctx: any, x: number, y: number, size: number, time: number) {
-    const cx = view.width / 2 / view.scale + x;
-    const cy = full.height / 2 / view.scale + y;
+    const middle = middleOf();
+    const cx = middle.x + x;
+    const cy = middle.y + y;
     const wide = size * (1.2 + 0.3 * flash(time));
     // The full screen has no fade, so there the light stays inside it.
     const radius = small ? wide : Math.min(wide, cx, cy, view.width / view.scale - cx, full.height / view.scale - cy);
     if (radius <= 0) return;
-    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
     const strength = 0.05 + 0.95 * flash(time);
-    glow.addColorStop(0, `rgba(255,77,79,${strength})`);
-    glow.addColorStop(0.45, `rgba(255,77,79,${strength * 0.45})`);
-    glow.addColorStop(1, "rgba(255,77,79,0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.fill();
+    glow(ctx, cx, cy, radius, [
+      [0, `rgba(255,77,79,${strength})`],
+      [0.45, `rgba(255,77,79,${strength * 0.45})`],
+      [1, "rgba(255,77,79,0)"],
+    ]);
   }
 
   function drawHalo(ctx: any, x: number, y: number, radius: number, strength: number) {
-    const cx = view.width / 2 / view.scale + x;
-    const cy = full.height / 2 / view.scale + y;
-    const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-    halo.addColorStop(0, `rgba(${GOLD_RGB},${0.42 * strength})`);
-    halo.addColorStop(0.5, `rgba(${GOLD_RGB},${0.16 * strength})`);
-    halo.addColorStop(1, `rgba(${GOLD_RGB},0)`);
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.fill();
+    const middle = middleOf();
+    const cx = middle.x + x;
+    const cy = middle.y + y;
+    glow(ctx, cx, cy, radius, [
+      [0, `rgba(${GOLD_RGB},${0.42 * strength})`],
+      [0.5, `rgba(${GOLD_RGB},${0.16 * strength})`],
+      [1, `rgba(${GOLD_RGB},0)`],
+    ]);
   }
 
   function drawBody(ctx: any, frame: any, node: Node, time: number) {
@@ -969,61 +945,61 @@ export function createEngine(
         alpha: (tint ? fx.shown(frame.id, time) * dim : frame.alpha) * pulse(node, time),
         ...(tint ? { status: "working", work: 1 } : {}),
       },
-      view.width / 2 / view.scale,
-      full.height / 2 / view.scale,
+      middleOf().x,
+      middleOf().y,
       tint ? { ...COLORS, accent: tint, hot: tint, quiet: tint } : COLORS,
       time,
     );
   }
 
+  /** Names show under the pointer only: what needs you blinks instead. */
   function drawLabels() {
     const { width, height, scale, top } = view;
-    const seen = new Set<string>();
-    for (const { node, x, y, reach, rim } of labelled()) {
-      const open = hovered === node.key;
-      const current = holds(node, here);
-      // Names show under the pointer only: what needs you blinks instead.
-      if (!open) continue;
-      const urgent = node.state === "waiting" || node.state === "error";
-      seen.add(node.key);
-      const tag = tagFor(node.key);
-      const text = node.kind === "pull"
-        ? `${node.name.length > 34 ? `${node.name.slice(0, 33)}…` : node.name}\n${node.project} · ${node.pulls?.[0]?.state}`
-        : small
-        ? `${node.name.length > 26 ? `${node.name.slice(0, 25)}…` : node.name}${open ? `\n${[node.reason ?? STATE_WORDS[node.state], ...details(node, settings)].join("\n")}` : ""}`
-        : card(node, open, rim);
-      const running = node.children.filter((c) => c.kind === "subagent" && c.state === "working").length;
-      const tasks = node.children.filter((c) => c.kind === "task").length;
-      const counts = [running ? `${running} sub` : "", tasks ? `${tasks} task` : ""].filter(Boolean);
-      const summed = sums.filter((sum) => sum.owner === node.key).map((sum) => `${sum.count} ${sum.kind === "workflow" ? "steps" : sum.kind}`);
-      const listed = summed.length ? `${text}\n${summed.join(" · ")}` : text;
-      const counted = !open && counts.length ? `${listed} · ${counts.join(" · ")}` : listed;
-      // The hover card already says it, as the reason.
-      const full = !open && node.waitingFor ? `${counted}\nwaiting for ${node.waitingFor.join(", ").slice(0, 40)}` : counted;
-      if (tag.textContent !== full) tag.textContent = full;
+    const target = labelled().findLast(({ node }) => node.key === hovered);
+    if (!target) {
+      tag?.remove();
+      tag = null;
+      return;
+    }
+    const { node, x, y, reach, rim } = target;
+    if (!tag) {
+      tag = document.createElement("div");
       Object.assign(tag.style, {
-        left: `${width / 2 + x * scale}px`,
-        top: `${top + height / 2 + (y + reach * 0.8) * scale}px`,
-        color: urgent ? RED : current ? "#ffffff" : node.unread && node.state !== "working" ? GREEN : "#c9d1e0",
-        fontWeight: urgent || current ? "600" : "400",
-        opacity: String(open ? 1 : node.state === "inactive" ? 0.45 : 0.9),
-        whiteSpace: "pre",
-        background: open ? "#10162aee" : "transparent",
-        padding: open ? "6px 10px" : "0",
-        borderRadius: "8px",
-        zIndex: open ? "2" : "1",
-        fontSize: small ? "11px" : "12px",
+        position: "absolute",
+        transform: "translateX(-50%)",
+        font: "12px system-ui, sans-serif",
+        textAlign: "center",
+        whiteSpace: "nowrap",
       });
-      // Nothing is cut off at the edges of a small view.
-      const half = tag.offsetWidth / 2;
-      tag.style.left = `${Math.min(width - half - 2, Math.max(half + 2, width / 2 + x * scale))}px`;
-      tag.style.top = `${top + Math.min(height - tag.offsetHeight - 2, height / 2 + (y + reach * 0.8) * scale)}px`;
+      labels.appendChild(tag);
     }
-    for (const [id, tag] of tags) {
-      if (seen.has(id)) continue;
-      tag.remove();
-      tags.delete(id);
-    }
+    const urgent = node.state === "waiting" || node.state === "error";
+    const current = holds(node, here);
+    const text = node.kind === "pull"
+      ? `${node.name.length > 34 ? `${node.name.slice(0, 33)}…` : node.name}\n${node.project} · ${node.pulls?.[0]?.state}`
+      : small
+      ? `${node.name.length > 26 ? `${node.name.slice(0, 25)}…` : node.name}\n${[node.reason ?? STATE_WORDS[node.state], ...details(node, settings)].join("\n")}`
+      : card(node, rim);
+    const summed = sums.filter((sum) => sum.owner === node.key).map((sum) => `${sum.count} ${sum.kind === "workflow" ? "steps" : sum.kind}`);
+    const listed = summed.length ? `${text}\n${summed.join(" · ")}` : text;
+    if (tag.textContent !== listed) tag.textContent = listed;
+    Object.assign(tag.style, {
+      left: `${width / 2 + x * scale}px`,
+      top: `${top + height / 2 + (y + reach * 0.8) * scale}px`,
+      color: urgent ? RED : current ? "#ffffff" : node.unread && node.state !== "working" ? GREEN : "#c9d1e0",
+      fontWeight: urgent || current ? "600" : "400",
+      opacity: "1",
+      whiteSpace: "pre",
+      background: "#10162aee",
+      padding: "6px 10px",
+      borderRadius: "8px",
+      zIndex: "2",
+      fontSize: small ? "11px" : "12px",
+    });
+    // Nothing is cut off at the edges of a small view.
+    const half = tag.offsetWidth / 2;
+    tag.style.left = `${Math.min(width - half - 2, Math.max(half + 2, width / 2 + x * scale))}px`;
+    tag.style.top = `${top + Math.min(height - tag.offsetHeight - 2, height / 2 + (y + reach * 0.8) * scale)}px`;
   }
 
   /** What may carry a name. A ring has no one place, so its card is at the pointer. */
@@ -1035,8 +1011,7 @@ export function createEngine(
 
   /** To a subagent or step at work: dashes that run towards it. Sessions only circle, with no line. */
   function drawLink(ctx: any, fromX: number, fromY: number, toX: number, toY: number, child: Node, time: number) {
-    const cx = view.width / 2 / view.scale;
-    const cy = full.height / 2 / view.scale;
+    const { x: cx, y: cy } = middleOf();
     ctx.save();
     ctx.strokeStyle = child.state === "waiting" ? RED : "#ffa257";
     ctx.globalAlpha = 0.75;
@@ -1102,20 +1077,13 @@ export function createEngine(
    * services share that circle, so nothing of its own is ever out where it reads as its lead's.
    */
   function drawHelpers(shard: Node, x: number, y: number, r: number, time: number, pace: number) {
-    const { leaves, sums: symbols } = helpersOf(shard, toggles(), toolCount(shard));
-    const total = crowd(shard, leaves.length + symbols.length, time).total;
-    const at = (i: number) => {
-      const angle = around(i, total, time, pace);
-      return { x: x + Math.cos(angle) * r * NEAR, y: y + Math.sin(angle) * r * NEAR, depth: (Math.sin(angle) + 1) / 2 };
-    };
-    leaves.forEach((leaf, i) => {
-      const spot = at(i);
-      drawSmall(leaf, spot.x, spot.y, spot.depth, r * TINY * SIZE_PER_RADIUS, i, time);
-      targets.push({ node: leaf, x: spot.x, y: spot.y, reach: r * TINY * 1.4, solid: r * TINY });
+    const has = helpersOf(shard, toggles(), toolCount(shard));
+    const round = helpersRound(shard.key, has, x, y, r, crowd(shard, has.leaves.length + has.sums.length, time).total, time, pace);
+    round.leaves.forEach((leaf, i) => {
+      drawSmall(leaf.node, leaf.x, leaf.y, (Math.sin(leaf.angle) + 1) / 2, leaf.r * SIZE_PER_RADIUS, i, time);
+      targets.push({ node: leaf.node, x: leaf.x, y: leaf.y, reach: leaf.r * 1.4, solid: leaf.r });
     });
-    symbols.forEach((symbol, i) => {
-      const spot = at(leaves.length + i);
-      const sum = { owner: shard.key, ...symbol, x: spot.x, y: spot.y, r: r * TINY };
+    round.sums.forEach((sum, i) => {
       sums.push(sum);
       drawSum(sum, i, time);
     });
@@ -1204,13 +1172,10 @@ export function createEngine(
   function drawBud(x: number, y: number, strength: number, radius = 16) {
     const ctx = far.getContext("2d");
     const middle = middleOf();
-    const glow = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, radius);
-    glow.addColorStop(0, `rgba(255,200,130,${0.8 * strength})`);
-    glow.addColorStop(1, "rgba(255,200,130,0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(middle.x + x, middle.y + y, radius, 0, Math.PI * 2);
-    ctx.fill();
+    glow(ctx, middle.x + x, middle.y + y, radius, [
+      [0, `rgba(255,200,130,${0.8 * strength})`],
+      [1, "rgba(255,200,130,0)"],
+    ]);
   }
 
   /**
@@ -1265,9 +1230,8 @@ export function createEngine(
       const spot = project(g, step.angle + (at - step.angle) * p);
       drawSmall(step.node, spot.x, spot.y, spot.depth, step.r * SIZE_PER_RADIUS * (1 - 0.6 * p), i, time);
     });
-    const from = (ring.steps[0]?.angle ?? at) + (at - (ring.steps[0]?.angle ?? at)) * easeBoth(gather);
     drawOrbit(g, ring.index, 1 - gather, { from: at });
-    const spot = project(g, n ? at : from);
+    const spot = project(g, at);
     const move = easeBoth(part(k, 0.75, 1));
     // The light grows with every step it has taken in.
     if (taken) drawBud(spot.x, spot.y, 1 - move, 10 + taken * 3);
@@ -1464,12 +1428,8 @@ export function createEngine(
     const steps = outer ? outer + solid : 0;
     const from = steps ? steps + cm.size * 0.1 : cm.size * 1.25;
     const agent = cm.size * 0.17 * (diamonds ? 1 : DOT);
-    const rings = builds.map((build) => {
-      const pull = pullRoom(build, false, time);
-      const riders = ridersOf(build, toggles(), toolCount, pull.count);
-      return { build, riders, marks: { dot: agent, leaf: solid, sum: Math.max(5 / view.scale, cm.size * 0.22), pull } };
-    });
-    const rooms = rings.map(({ riders, marks }) => roomOf(riders, marks));
+    const rings = buildRings(builds, toggles(), toolCount, (build) => pullRoom(build, false, time), { dot: agent, leaf: solid, sum: Math.max(5 / view.scale, cm.size * 0.22) });
+    const rooms = rings.map((ring) => ring.room);
     const radii = ringRadii(rooms, from + agent, cm.size * (diamonds ? 0.4 : 0.25), agent);
     const rim = rings.length ? radii.at(-1)! + rooms.at(-1)!.out : steps;
     const spread = others.some((moon) => moon.shard && hasHelpers(moon)) ? solid * (NEAR + TINY) : 0;
@@ -1537,16 +1497,12 @@ export function createEngine(
         ...spots.map((s) => Math.hypot(s.x - x, s.y - y) + s.r * 3.2),
         ...plan.builds.filter((ring) => keys.has(ring.owner)).map((ring) => Math.hypot(ring.x - x, ring.y - y) + ring.reach),
       );
-      const hash = [...body.project].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
-      const color = NEBULAE[hash % NEBULAE.length];
-      const cloud = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, radius);
-      cloud.addColorStop(0, `rgba(${color},0.24)`);
-      cloud.addColorStop(0.55, `rgba(${color},0.11)`);
-      cloud.addColorStop(1, `rgba(${color},0)`);
-      ctx.fillStyle = cloud;
-      ctx.beginPath();
-      ctx.arc(middle.x + x, middle.y + y, radius, 0, Math.PI * 2);
-      ctx.fill();
+      const color = NEBULAE[nameHash(body.project) % NEBULAE.length];
+      glow(ctx, middle.x + x, middle.y + y, radius, [
+        [0, `rgba(${color},0.24)`],
+        [0.55, `rgba(${color},0.11)`],
+        [1, `rgba(${color},0)`],
+      ]);
     }
     ctx.restore();
   }
@@ -1565,13 +1521,10 @@ export function createEngine(
       const radius = solid * (0.25 + 0.75 * full);
       const color = hot ? "255,255,255" : "255,180,110";
       const strength = (node.state === "inactive" ? 0.35 : 0.85) * (hot ? 0.8 + 0.2 * Math.sin(time / 260) : 1);
-      const core = ctx.createRadialGradient(middle.x + x, middle.y + y, 0, middle.x + x, middle.y + y, radius);
-      core.addColorStop(0, `rgba(${color},${strength})`);
-      core.addColorStop(1, `rgba(${color},0)`);
-      ctx.fillStyle = core;
-      ctx.beginPath();
-      ctx.arc(middle.x + x, middle.y + y, radius, 0, Math.PI * 2);
-      ctx.fill();
+      glow(ctx, middle.x + x, middle.y + y, radius, [
+        [0, `rgba(${color},${strength})`],
+        [1, `rgba(${color},0)`],
+      ]);
     }
     ctx.restore();
   }
@@ -1608,10 +1561,9 @@ export function createEngine(
       const mote = motes.get(node.key)!;
       const pull = node.pulls![0]!;
       const x = mote.x - LOOSE_OFFSET * unit;
-      // drawPull puts the diamond beside a shape: here there is none.
-      drawFollowers(ctx, pull.follow ?? [], middle.x + x, middle.y + mote.y, now, () => drawPull(ctx, pull, middle.x + x - 8, middle.y + mote.y, 0, now));
+      drawFollowers(ctx, pull.follow ?? [], middle.x + x, middle.y + mote.y, now, () => drawPull(ctx, pull, middle.x + x, middle.y + mote.y, now));
       if (dissolves(pull.state, settings.keepMerged === "0"))
-        done.set(pull.url ?? String(pull.number), { x: middle.x + x, y: middle.y + mote.y, color: PULL_COLORS[pull.state]! });
+        done.set(pull.url ?? String(pull.number), { x: middle.x + x, y: middle.y + mote.y, color: pullColor(pull) });
       targets.push({ node, x: mote.x, y: mote.y, reach: LOOSE_REACH * unit, solid: 0 });
     }
   }
@@ -1726,7 +1678,7 @@ export function createEngine(
     if (!plan) for (const run of circled) drawOrbit(run.gyro, run.index, 1);
     arriving.clear();
     if (plan) drawArranged(plan, now);
-    const middle = { x: view.width / 2 / view.scale, y: full.height / 2 / view.scale };
+    const middle = middleOf();
     if (machines.length > 1) {
       overlay.fillStyle = "#8b95ab";
       overlay.font = `${small ? 10 : 12}px system-ui`;
@@ -1775,10 +1727,9 @@ export function createEngine(
     const done = new Map<string, { x: number; y: number; color: string }>();
     if (settings.pullRequests) {
       const show = (pull: Pull, x: number, y: number, outward?: number, bare?: number) => {
-        // drawPull puts the diamond beside a shape: here the place is already the diamond's.
-        drawFollowers(overlay, pull.follow ?? [], x, y, now, () => drawPull(overlay, pull, x - 8, y, 0, now, outward, bare));
+        drawFollowers(overlay, pull.follow ?? [], x, y, now, () => drawPull(overlay, pull, x, y, now, outward, bare));
         if (dissolves(pull.state, settings.keepMerged === "0"))
-          done.set(pull.url ?? String(pull.number), { x, y, color: PULL_COLORS[pull.state]! });
+          done.set(pull.url ?? String(pull.number), { x, y, color: pullColor(pull) });
       };
       /** Round its owner from the ring to its place, the short way, never across it. */
       const way = (pull: Pull, centre: { x: number; y: number }, from: { x: number; y: number; move: number }, to: { x: number; y: number }, bare?: number) => {

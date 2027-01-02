@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gapOf, project, ringPoints, seatAngle, type Gyro } from "../client/gyro.ts";
-import { absorbing, beyond, layout, type Layout, type Placed } from "../client/layout.ts";
+import type { Node } from "../client/model.ts";
+import { absorbing, beyond, buildRings, helpersRound, layout, NEAR, roomOf, TINY, type Build, type Layout, type Placed } from "../client/layout.ts";
 
 /** Whether a point lies on a ring, as it shows. */
 const onRing = (g: Gyro, p: { x: number; y: number }) => Math.min(...ringPoints(g, 1440).map((q) => Math.hypot(q.x - p.x, q.y - p.y))) < 0.5;
@@ -512,4 +513,22 @@ test("without a ring everything stays close, and no circle is set apart", () => 
 
 test("outside a ring is past it by two steps and what lies there", () => {
   assert.equal(beyond(100, 6, 9), 121);
+});
+
+test("a build's ring is set up with what rides on it and the room that takes", () => {
+  const node = (key: string): Node => ({ key, name: key, kind: "subagent", state: "working", role: null, host: null, open: { serverId: "h" }, children: [] });
+  const build: Build = { issue: 5, node: node("b"), agents: [], attempts: [node("b")], members: [node("s")] };
+  const sizes = { dot: 3, leaf: 4, sum: 5 };
+  const [ring] = buildRings([build], undefined, undefined, () => ({ count: 2, in: 1, out: 9 }), sizes);
+  assert.equal(ring!.riders.pulls, 2);
+  assert.deepEqual(ring!.riders.leaves.map((leaf) => leaf.key), ["s"]);
+  assert.deepEqual(ring!.marks, { ...sizes, pull: { count: 2, in: 1, out: 9 } });
+  assert.deepEqual(ring!.room, roomOf(ring!.riders, ring!.marks));
+});
+
+test("a shard's helpers are placed evenly round it, the leaves before the symbols", () => {
+  const leaf = { key: "s" } as Node;
+  const { leaves, sums } = helpersRound("shard", { leaves: [leaf], sums: [{ kind: "tools", members: [], count: 2 }] }, 10, 20, 8, 4, 0);
+  assert.deepEqual([leaves[0]!.x, leaves[0]!.y, leaves[0]!.r], [10 + 8 * NEAR, 20, 8 * TINY]);
+  assert.deepEqual([sums[0]!.owner, Math.round(sums[0]!.x), sums[0]!.y, sums[0]!.r], ["shard", 10, 20 + 8 * NEAR, 8 * TINY]);
 });

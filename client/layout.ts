@@ -3,7 +3,7 @@
 // Every body takes a disc as wide as all that circles it, and the discs share one orbit round
 // the figure. A body with sessions under it is a lead: they circle it. No session has its name
 // written; a workspace's several sessions have no body between them and keep together as a group.
-import { gyro, project, runIndex, seatAngle, train, type Gyro } from "./gyro.ts";
+import { gyro, project, nameHash, seatAngle, train, type Gyro } from "./gyro.ts";
 import type { Node } from "./model";
 
 const TAU = Math.PI * 2;
@@ -140,11 +140,41 @@ type Shape = {
  */
 export const around = (i: number, total: number, now: number, pace = 3500) => now / pace + (i / total) * TAU;
 
+/**
+ * Where what a shard has goes, on a circle of its own close round it at (`x`, `y`): the leaves
+ * first, then the symbols, `total` places in all. `r` is a step's radius.
+ */
+export function helpersRound(
+  owner: string,
+  { leaves, sums }: Pick<Summary, "leaves" | "sums">,
+  x: number,
+  y: number,
+  r: number,
+  total: number,
+  now: number,
+  pace?: number,
+) {
+  const on = (i: number) => {
+    const angle = around(i, total, now, pace);
+    return { angle, x: x + Math.cos(angle) * r * NEAR, y: y + Math.sin(angle) * r * NEAR };
+  };
+  return {
+    leaves: leaves.map((node, i) => ({ node, r: r * TINY, ...on(i) })),
+    sums: sums.map((sum, i): Sum => {
+      const { x, y } = on(leaves.length + i);
+      return { owner, ...sum, x, y, r: r * TINY };
+    }),
+  };
+}
+
+/** Sorts what is active before what is not; equals keep their order. */
+const activeFirst = (a: Node, b: Node) => Number(b.state !== "inactive") - Number(a.state !== "inactive");
+
 /** The subagents and tasks that circle a body. */
 export const leavesOf = (node: Node) =>
   node.children
     .filter((c) => (!isGroup(c) || c.shard) && !c.step)
-    .sort((a, b) => Number(b.state !== "inactive") - Number(a.state !== "inactive"))
+    .sort(activeFirst)
     .slice(0, PLACES);
 
 /**
@@ -153,8 +183,7 @@ export const leavesOf = (node: Node) =>
  */
 export function shownMoons(node: Node, max: number) {
   const all = node.children.flatMap((c) => (c.step ? [] : c.issue === undefined ? [c] : [...(c.shard ? [c] : []), ...c.children.filter(isGroup)]));
-  const active = (c: Node) => Number(c.state !== "inactive");
-  const picked = new Set([...all].sort((a, b) => active(b) - active(a)).slice(0, max));
+  const picked = new Set([...all].sort(activeFirst).slice(0, max));
   return all.filter((c) => picked.has(c));
 }
 
@@ -183,8 +212,7 @@ export function buildsOf(node: Node): Build[] {
         })
         .slice(-PLACES);
       // Whatever any attempt still has, the active ones first.
-      const active = (c: Node) => Number(c.state !== "inactive");
-      const members = attempts.flatMap(leavesOf).sort((a, b) => active(b) - active(a)).slice(0, PLACES);
+      const members = attempts.flatMap(leavesOf).sort(activeFirst).slice(0, PLACES);
       return { issue, node: attempts.at(-1)!, agents, attempts, members };
     });
 }
@@ -194,6 +222,22 @@ export function ridersOf(build: Build, summed: Summed | undefined, tools: ((node
   const names = [...new Set(build.attempts.flatMap((node) => (tools?.(node) ? (node.tools ?? []) : [])))];
   const { leaves, sums } = summarise(build.members, [], names.length, summed);
   return { leaves, sums, services: summed?.tools ? [] : names, pulls };
+}
+
+/** For each build's ring what rides on it, at which sizes, and the room that takes. */
+export function buildRings(
+  builds: readonly Build[],
+  summed: Summed | undefined,
+  tools: ((node: Node) => number) | undefined,
+  pulls: (build: Build) => (NonNullable<Marks["pull"]> & { count: number }) | undefined,
+  sizes: Omit<Marks, "pull">,
+) {
+  return builds.map((build) => {
+    const pull = pulls(build);
+    const riders = ridersOf(build, summed, tools, pull?.count ?? 0);
+    const marks: Marks = { ...sizes, pull };
+    return { build, riders, marks, room: roomOf(riders, marks) };
+  });
 }
 
 export function roomOf({ leaves, sums, services, pulls }: Riders, marks: Marks): Room {
@@ -261,7 +305,7 @@ export function buildRing(build: Build, riders: Riders, marks: Marks, owner: str
 /** The circle of one workflow run, its steps in a row on it. */
 export function runRing(owner: string, run: string, nodes: readonly Node[], x: number, y: number, radius: number, item: number, now: number, seat: Seat, clock = now): Run {
   const id = `${owner}|${run}`;
-  const index = runIndex(id);
+  const index = nameHash(id);
   const ring = gyro(index, x, y, radius, clock);
   const angles = train(ring, nodes.length, 0, item, seatAngle(seat.i, seat.of, now), seat.of);
   const steps = nodes.map((node, i) => {
@@ -364,12 +408,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   }));
   const circled = runs.length ? runs.at(-1)!.radius + step : 0;
   const agent = agentRadius(u, input.summed);
-  const rings = issues.map((build) => {
-    const pull = input.pulls?.(build, bare);
-    const riders = ridersOf(build, input.summed, input.tools, pull?.count ?? 0);
-    const marks = { dot: agent, leaf: step, sum: u * SUM, pull };
-    return { build, riders, marks, room: roomOf(riders, marks) };
-  });
+  const rings = buildRings(issues, input.summed, input.tools, (build) => input.pulls?.(build, bare), { dot: agent, leaf: step, sum: u * SUM });
   const radii = ringRadii(rings.map((ring) => ring.room), (circled || own) + 3 * u + agent, 2 * agent + 3 * u, agent);
   const builds = rings.map(({ build, riders, marks }, i) => ({ build, riders, marks, radius: radii[i]! }));
   const rim = rings.length ? radii.at(-1)! + rings.at(-1)!.room.out : circled;
@@ -389,10 +428,7 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   // Side by side instead of all round: a chain of sessions grows by one disc a step, not two.
   if (kids.length === 1)
     return { node, own, leaves, sums, leafRing, clear, runs, builds, kids, orbit: inner + widest, shift: widest, bare, r: inner + widest + u };
-  const orbit = Math.max(
-    inner + widest,
-    kids.length > 1 ? (widest + u) / Math.sin(Math.PI / kids.length) : 0,
-  );
+  const orbit = Math.max(inner + widest, (widest + u) / Math.sin(Math.PI / kids.length));
   return { node, own, leaves, sums, leafRing, clear, runs, builds, kids, orbit, shift: 0, bare, r: orbit + widest + 2 * u };
 }
 
@@ -493,22 +529,12 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
   };
   /** What a shard has, on a circle of its own close round it; its services circle there too. */
   const beside = (node: Node, x: number, y: number, step: number) => {
-    const { leaves, sums } = helpersOf(node, input.summed, input.tools?.(node) ?? 0);
-    const moons = leaves.length + sums.length;
+    const has = helpersOf(node, input.summed, input.tools?.(node) ?? 0);
+    const moons = has.leaves.length + has.sums.length;
     out.sizes.set(node.key, { bare: false, moons, ring: 0, clear: 0 });
-    const places = moons + (input.extra?.(node, false) ?? 0);
-    const on = (i: number) => {
-      const a = around(i, places, now);
-      return { a, x: x + Math.cos(a) * step * NEAR, y: y + Math.sin(a) * step * NEAR };
-    };
-    leaves.forEach((leaf, i) => {
-      const at = on(i);
-      place(leaf, at.x, at.y, step * TINY, at.a);
-    });
-    sums.forEach((sum, i) => {
-      const at = on(leaves.length + i);
-      out.sums.push({ owner: node.key, ...sum, x: at.x, y: at.y, r: step * TINY });
-    });
+    const round = helpersRound(node.key, has, x, y, step, moons + (input.extra?.(node, false) ?? 0), now);
+    for (const leaf of round.leaves) place(leaf.node, leaf.x, leaf.y, leaf.r, leaf.angle);
+    out.sums.push(...round.sums);
   };
   const put = (shape: Shape, centre: Point, cx: number, cy: number, angle: number, base: number, k: number) => {
     // An only child lies along the orbit, its parent on the other side.
