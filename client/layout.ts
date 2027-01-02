@@ -27,9 +27,9 @@ type Kind = "tools" | "tasks" | "subagents" | "workflow";
 export type Summed = { subagents: boolean; tools: boolean; workflow: boolean };
 /** A symbol's radius on a 500 high view. */
 const SUM = 9;
-/** How far from a shard, in steps, its subagents and tasks circle it, and how large they are. */
-const NEAR = 2;
-const TINY = 0.5;
+/** How far from a shard, in steps, all it has circles it, and how large that is drawn. */
+export const NEAR = 2;
+export const TINY = 0.5;
 /** How slowly shapes rearrange, in ms: most of the way after half a second, all but there after one and a half. */
 const GLIDE_MS = 200;
 
@@ -285,6 +285,9 @@ const sessionsOf = (node: Node) =>
 /** The radius of an agent on a build's ring, at `u` to a unit. */
 const agentRadius = (u: number, summed: Summed | undefined) => u * SIZE.step * (summed?.workflow ? DOT : 1);
 
+/** What circles a shard: its subagents and tasks, and one symbol for its tools or for each kind summarised. */
+export const helpersOf = (node: Node, summed: Summed | undefined, tools: number) => summarise(leavesOf(node), [], tools, summed);
+
 /** Sizes in final units for a scale of `k`. */
 function measure(node: Node, depth: number, unit: number, k: number, input: Input, bare: boolean): Shape {
   const u = unit * k;
@@ -298,18 +301,23 @@ function measure(node: Node, depth: number, unit: number, k: number, input: Inpu
   const own = u * (lead ? SIZE.lead : depth ? SIZE.child : SIZE.single);
   const step = u * SIZE.step;
   const { leaves, runs: circles, sums } = summarise(leavesOf(node), runsOf(node), input.tools?.(node) ?? 0, input.summed);
-  const leafRing = own + (sums.length ? u * SUM : step) + 5 * u;
+  // A shard with something round it keeps that off its lead's body.
+  const spread = Math.max(
+    0,
+    ...leaves
+      .filter((leaf) => leaf.shard)
+      .map((leaf) => {
+        const has = helpersOf(leaf, input.summed, input.tools?.(leaf) ?? 0);
+        return has.leaves.length || has.sums.length || input.extra?.(leaf, bare) ? step * (NEAR + TINY) : 0;
+      }),
+  );
+  const leafRing = Math.max(own + (sums.length ? u * SUM : step) + 5 * u, spread ? own * 1.4 + spread : 0);
   const runs = circles.map(([run, steps], i) => ({
     run,
     radius: leafRing + (i + (leaves.length ? 1 : 0)) * (2 * step + 3 * u),
     steps,
   }));
   const outer = runs.at(-1)?.radius ?? (leaves.length || sums.length ? leafRing : 0);
-  // A shard among them takes room for its own pull requests and helpers.
-  const spread = Math.max(
-    0,
-    ...leaves.filter((leaf) => leaf.shard).map((leaf) => Math.max(input.outer?.(leaf, step, 0, bare, 0) ?? 0, leavesOf(leaf).length ? step * (NEAR + TINY) : 0)),
-  );
   const edge = Math.max(spread && leafRing + spread, outer ? outer + (sums.length && !runs.length ? u * SUM : step) : own);
   const reach = Math.max(edge, input.outer?.(node, own * (input.trim ?? 1), runs.at(-1)?.radius ?? 0, bare, sums.length ? leafRing : 0) ?? 0);
   // Build rings go round all else of the lead, one outside the other.
@@ -432,9 +440,9 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
     out.spots.set(node.key, spot);
     return spot;
   };
-  /** A shard's subagents and tasks, on a circle of their own close round it. */
+  /** What a shard has, on a circle of its own close round it; its services circle there too. */
   const beside = (node: Node, x: number, y: number, step: number) => {
-    const { leaves, sums } = summarise(leavesOf(node), [], 0, input.summed);
+    const { leaves, sums } = helpersOf(node, input.summed, input.tools?.(node) ?? 0);
     const moons = leaves.length + sums.length;
     out.sizes.set(node.key, { bare: false, moons, ring: 0 });
     const places = moons + (input.extra?.(node, false) ?? 0);

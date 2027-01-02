@@ -13,7 +13,7 @@ import { createPost, tethered, type Mail } from "./mail";
 import { drawMail, type Turns } from "./mail.web";
 import { createFlights, type Mobile } from "./mobile";
 import { drawMobile } from "./mobile.web";
-import { layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
+import { helpersOf, NEAR, TINY, layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, ungroup, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -994,10 +994,40 @@ export function createEngine(
     const unit = Math.min(1.25, Math.min(view.width, view.height) / view.scale / 500) * (small ? SMALL_GROW : 1);
     return Math.min(HUB.max, HUB.r * unit);
   };
+  /** Whether anything circles a shard. */
+  const hasHelpers = (shard: Node) => {
+    const { leaves, sums } = helpersOf(shard, toggles(), toolCount(shard));
+    return !!(leaves.length || sums.length || (settings.tools && shard.tools?.length));
+  };
+
+  /**
+   * A shard's subagents, tasks and symbols close round it, where no layout places them. Its
+   * services share that circle, so nothing of its own is ever out where it reads as its lead's.
+   */
+  function drawHelpers(shard: Node, x: number, y: number, r: number, time: number, pace: number) {
+    const { leaves, sums: symbols } = helpersOf(shard, toggles(), toolCount(shard));
+    const total = crowd(shard, leaves.length + symbols.length, time).total;
+    const at = (i: number) => {
+      const angle = around(i, total, time, pace);
+      return { x: x + Math.cos(angle) * r * NEAR, y: y + Math.sin(angle) * r * NEAR, depth: (Math.sin(angle) + 1) / 2 };
+    };
+    leaves.forEach((leaf, i) => {
+      const spot = at(i);
+      drawSmall(leaf, spot.x, spot.y, spot.depth, r * TINY * SIZE_PER_RADIUS, i, time);
+      targets.push({ node: leaf, x: spot.x, y: spot.y, reach: r * TINY * 1.4, solid: r * TINY });
+    });
+    symbols.forEach((symbol, i) => {
+      const spot = at(leaves.length + i);
+      const sum = { owner: shard.key, ...symbol, x: spot.x, y: spot.y, r: r * TINY };
+      sums.push(sum);
+      drawSum(sum, i, time);
+    });
+  }
+
   /** How many circle the figure closely: symbols and shards. */
   const inHub = () => hub.length + hubShards.length;
   /** How far past the figure they reach, with what circles a shard. */
-  const hubWidth = () => (inHub() ? HUB.out + hubRadius() * (hubShards.some((shard) => leavesOf(shard).length) ? 2 : 1) : 0);
+  const hubWidth = () => (inHub() ? HUB.out + hubRadius() * (hubShards.some(hasHelpers) ? 3 : 1) : 0);
   /** How far out the figure, the symbols and the build rings round it reach. */
   const hubReach = () => {
     const outer = hubBuilds.at(-1);
@@ -1014,21 +1044,16 @@ export function createEngine(
       const angle = around(i, total, time, pace);
       drawSum({ owner: scene.center!.key, ...sum, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, r: hubRadius() }, i, time);
     });
-    const show = (node: Node, angle: number, x: number, y: number, r: number, i: number) => {
-      drawSmall(node, x, y, (Math.sin(angle) + 1) / 2, r * SIZE_PER_RADIUS, i, time);
-      targets.push({ node, x, y, reach: r * 1.4, solid: r });
-    };
     const r = hubRadius() * 0.7;
     hubShards.forEach((shard, n) => {
       const angle = around(hub.length + n, total, time, pace);
-      const x = Math.cos(angle) * radius;
-      const y = Math.sin(angle) * radius;
-      show(shard, angle, x, y, r, n);
-      const helpers = leavesOf(shard);
-      helpers.forEach((helper, i) => {
-        const turn = around(i, helpers.length, time, pace);
-        show(helper, turn, x + Math.cos(turn) * r * 2, y + Math.sin(turn) * r * 2, r / 2, i);
-      });
+      // Further out with something round it, which so keeps off the figure.
+      const out = radius + (hasHelpers(shard) ? r * NEAR : 0);
+      const x = Math.cos(angle) * out;
+      const y = Math.sin(angle) * out;
+      drawSmall(shard, x, y, (Math.sin(angle) + 1) / 2, r * SIZE_PER_RADIUS, n, time);
+      targets.push({ node: shard, x, y, reach: r * 1.4, solid: r });
+      drawHelpers(shard, x, y, r, time, pace);
     });
   }
 
@@ -1306,10 +1331,12 @@ export function createEngine(
     others.forEach((moon, i) => {
       const angle = around(i, places, time, 2200);
       // A session with steps, builds or sessions under it sits further out, to leave room for its own ring.
+      // So does a shard with something round it, off its lead's body.
       const session = moon.kind === "session" && !moon.shard;
       const out = !moon.shard && (hasSteps(moon) || hasBuilds(moon) || moon.children.some((c) => c.kind === "session")) ? 1.7 : 1;
-      let x = cm.x + Math.cos(angle) * Math.max((outer ? outer + size : cm.size * 1.25) * out, session ? clear : 0);
-      let y = cm.y + Math.sin(angle) * Math.max((outer ? outer + size : cm.size * 0.7) * out, session ? clear : 0);
+      const keep = session ? clear : moon.shard && hasHelpers(moon) ? cm.size / SIZE_PER_RADIUS * 1.4 + (size / SIZE_PER_RADIUS) * (NEAR + TINY) : 0;
+      let x = cm.x + Math.cos(angle) * Math.max((outer ? outer + size : cm.size * 1.25) * out, keep);
+      let y = cm.y + Math.sin(angle) * Math.max((outer ? outer + size : cm.size * 0.7) * out, keep);
       // A ring of rings can reach past the edge of a narrow view.
       if (out > 1 || (session && clear)) {
         const halfW = view.width / view.scale / 2 - cm.size * 1.5;
@@ -1324,10 +1351,7 @@ export function createEngine(
       if (moon.kind === "session") moonTargets.push({ node: moon, x, y, reach: solid * 1.4, solid });
       // Its steps and build rings are shown from here too, so a build is seen without looking inside anything.
       if (out > 1) drawMoons({ x, y, size: size * 1.6 }, moon, time);
-      if (moon.shard) {
-        const helpers = { ...moon, children: moon.children.filter((c) => c.kind !== "session") };
-        if (helpers.children.length) drawMoons({ x, y, size }, helpers, time);
-      }
+      if (moon.shard) drawHelpers(moon, x, y, solid, time, 2200);
     });
     symbols.forEach((symbol, n) => {
       const angle = around(others.length + n, places, time, 2200);
@@ -1574,6 +1598,10 @@ export function createEngine(
     // The same pace as the moons they share a circle with.
     const pace = plan ? 3500 : 2200;
     const moonsOf = (node: Node) => {
+      if (node.shard) {
+        const { leaves, sums } = helpersOf(node, toggles(), toolCount(node));
+        return leaves.length + sums.length;
+      }
       if (plan) return sizes.get(node.key)?.moons ?? leavesOf(node).length;
       const { leaves, sums } = summaryOf(node, shownMoons(node, MAX_MOONS));
       return leaves.length + sums.length;
@@ -1582,11 +1610,12 @@ export function createEngine(
     for (const build of hubBuilds) drawBuild(build, now);
     gaze(now);
     if (settings.tools) {
-      for (const { node, x, y, reach } of targets) {
+      // A shard circling its lead has its services too: it has no ring that would carry them.
+      for (const { node, x, y, reach, solid } of [...targets, ...moonTargets.filter((moon) => moon.node.shard)]) {
         if (!node.tools?.length) continue;
         const outer = Math.max(0, ...circled.filter((r) => r.owner === node.key).map((r) => r.radius));
         const round = crowd(node, moonsOf(node), now);
-        anchors.push({ key: node.key, x, y, radius: Math.max(reach + 14, outer + 12), services: round.services, first: round.total - round.services.length, total: round.total, pace });
+        anchors.push({ key: node.key, x, y, radius: node.shard ? solid * NEAR : Math.max(reach + 14, outer + 12), services: round.services, first: round.total - round.services.length, total: round.total, pace });
       }
       // Looking inside a session, it is the figure.
       if (scene.center?.tools?.length) {

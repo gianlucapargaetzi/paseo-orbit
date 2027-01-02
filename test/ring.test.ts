@@ -155,7 +155,7 @@ function open() {
       return now;
     },
     click(x: number, y: number) {
-      opened = "";
+      opened = drilled = "";
       const at = { clientX: x * scale, clientY: y * scale };
       listeners.pointermove!(at);
       listeners.click!(at);
@@ -704,14 +704,15 @@ for (const perMachine of [true, false])
 
 // Issue #60: a plain build, one session of an issue without workflow steps, is a shard.
 const PULL = "https://github.com/me/shop/pull/12";
-type Plain = { state?: Record<string, unknown>; steps?: number; also?: string[]; pull?: string; helper?: boolean; chat?: boolean };
+type Plain = { state?: Record<string, unknown>; steps?: number; also?: string[]; pull?: string; helper?: boolean; task?: boolean; tool?: boolean; chat?: boolean };
 /** A lead with `Build #5`, `also` further sessions under it, and with `chat` a session of its own. */
-function plainHosts({ state = {}, steps = 0, also = [], pull, helper, chat }: Plain) {
+function plainHosts({ state = {}, steps = 0, also = [], pull, helper, task, tool, chat }: Plain) {
+  const has = { ...(task ? { tasks: [{ id: "task", label: "watch" }] } : {}), ...(tool ? { tools: ["github"] } : {}) };
   const ran = Array.from({ length: steps }, (_, i) => ({ id: `${i}`, label: `step ${i}`, run: "r", state: "running", going: true }));
   const subagents = [...(helper ? [{ id: "sub", label: "helper", running: true }] : []), ...workflowSteps({ "orbit.steps": ran }, "running")];
   const sessions = [
     member({ id: "lead", role: "project-lead", title: "Lead" }),
-    member({ id: "build", parent: "lead", title: "Build #5", subagents, ...(pull ? { created: [PULL] } : {}), ...state }),
+    member({ id: "build", parent: "lead", title: "Build #5", subagents, ...has, ...(pull ? { created: [PULL] } : {}), ...state }),
     ...also.map((title, i) => member({ id: `also${i}`, parent: "lead", title })),
     ...(chat ? [member({ id: "chat", parent: "lead", title: "Chat" })] : []),
   ];
@@ -864,3 +865,47 @@ for (const view of VIEWS)
     shown(view, { pull: "open", also: ["Review #5"] });
     assert.equal(texts.filter((t) => t.text === "#12").length, 1);
   });
+
+// A user's bug: what a plain build has must read as its shard's, never as its lead's.
+for (const view of VIEWS)
+  for (const summed of [false, true])
+    test(`${view}: a shard's subagent, task and tool circle it, ${summed ? "summarised" : "in full"}`, () => {
+      const scene = plain(view, { helper: true, task: true, tool: true });
+      const orbit = open();
+      orbit.show({ ...scene, settings: { ...scene.settings, summariseSubagents: summed, summariseTools: summed } });
+      // A service curls out of its session.
+      for (let i = 0; i < 100; i++) orbit.wait(50);
+      orbit.wait(16);
+      const found = new Map<string, { x: number; y: number }[]>();
+      for (let x = 0; x < size.clientWidth / scale; x += 2)
+        for (let y = 0; y < size.clientHeight / scale; y += 2) {
+          // The lead is looked inside by a click, not opened.
+          const name = orbit.click(x, y) || (orbit.drilled() === "a:lead" ? "Lead" : "");
+          if (name) found.set(name, [...(found.get(name) ?? []), { x, y }]);
+        }
+      const middleOf = (points: { x: number; y: number }[]) => ({
+        x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+        y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
+      });
+      const shard = middleOf(found.get("Build #5")!);
+      const lead = view === "inside" ? { x: size.clientWidth / 2 / scale, y: size.clientHeight / 2 / scale } : middleOf(found.get("Lead")!);
+      const far = Math.hypot(shard.x - lead.x, shard.y - lead.y);
+      const withShard = (what: string, at: { x: number; y: number }) => {
+        const near = Math.hypot(at.x - shard.x, at.y - shard.y);
+        assert.ok(near < far * 0.7, `${what}: ${near.toFixed(0)} from its shard, which is ${far.toFixed(0)} from the lead`);
+      };
+      const symbols = (color: string) => circles.filter((c) => c.color === color && c.r < 14 && c.sweep > 0.999);
+      if (summed) {
+        const [tools, tasks] = [symbols("#d9ccff"), symbols("#ffa257")];
+        assert.equal(tools.length, 1, "a symbol for its tool");
+        assert.equal(tasks.length, 2, "one for its subagent, one for its task");
+        for (const symbol of [...tools, ...tasks]) withShard("symbol", symbol);
+      } else {
+        for (const name of ["helper", "watch"]) {
+          assert.ok(found.get(name), `${name} is there`);
+          withShard(name, middleOf(found.get(name)!));
+        }
+        assert.ok(wires.length, "its tool is there");
+        for (const wire of wires) withShard("tool", wire);
+      }
+    });
