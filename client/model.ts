@@ -654,7 +654,9 @@ function endRings(
     if (parting.get(node.key) === null && !hidden) parting.set(node.key, now);
     const since = parting.get(node.key);
     const staying = since === null || (since !== undefined && now - since < PARTING_MS);
-    if (node.issue !== undefined && finished && !staying && fates.get(node.key) === "merged")
+    // A plain build with its diamond left is taken by `plainBuilds`, which hands that to the lead.
+    const plain = !node.stepped && issues.get(node.issue!)?.length === 1;
+    if (node.issue !== undefined && finished && !staying && fates.get(node.key) === "merged" && !(plain && node.pulls))
       return children.filter((child) => child.kind === "session");
     return [{ ...node, held: held.has(node) || undefined, children }];
   });

@@ -22,3 +22,10 @@ test("a pull request merged between the two questions is listed once, as merged"
   const closed = [{ number: 60, state: "MERGED" }, { number: 59, state: "MERGED" }];
   assert.deepEqual(latest(open, closed).map((p) => `${p.number} ${p.state}`), ["60 MERGED", "61 OPEN", "59 MERGED"]);
 });
+
+test("the issues it closes are those of its own repository", () => {
+  const ref = (number: number, repo: string) => ({ number, url: `https://github.com/${repo}/issues/${number}` });
+  const closingIssuesReferences = [ref(31, "me/Shop"), ref(7, "me/blog")];
+  assert.deepEqual(toPull("github.com/me/shop", { state: "OPEN", closingIssuesReferences }).closes, [31]);
+  assert.equal(toPull("github.com/me/shop", { state: "OPEN" }).closes, undefined);
+});

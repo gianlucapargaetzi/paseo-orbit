@@ -47,6 +47,9 @@ export function toPull(repo: string, raw: any): RepoPull {
   const checks: string[] = (raw.statusCheckRollup ?? []).map((c: any) => c.conclusion || c.state || "PENDING");
   const failed = checks.some((c) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(c));
   const pending = checks.some((c) => ["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED"].includes(c));
+  // Only its own repository's: the number of another one's issue says nothing here.
+  const own = `https://${repo}/issues/`.toLowerCase();
+  const closes: number[] = (raw.closingIssuesReferences ?? []).filter((i: any) => i.url.toLowerCase().startsWith(own)).map((i: any) => i.number);
   return {
     repo,
     number: raw.number,
@@ -55,6 +58,7 @@ export function toPull(repo: string, raw: any): RepoPull {
     checks: failed ? "failure" : pending ? "pending" : checks.length ? "success" : "none",
     url: raw.url,
     branch: raw.headRefName,
+    closes: closes.length ? closes : undefined,
     doneAt: Date.parse(raw.mergedAt ?? raw.closedAt ?? "") || undefined,
   };
 }
@@ -67,7 +71,7 @@ export const current = (raw: any, since: number) =>
 export const latest = (open: any[], closed: any[]) => [...new Map([...open, ...closed].map((raw) => [raw.number, raw])).values()];
 
 async function ask(repo: string, list: List) {
-  const fields = "number,title,state,isDraft,url,headRefName,mergedAt,closedAt,statusCheckRollup";
+  const fields = "number,title,state,isDraft,url,headRefName,mergedAt,closedAt,statusCheckRollup,closingIssuesReferences";
   const gh = (json: string, ...more: string[]) =>
     run("gh", ["pr", "list", "-R", repo, "--json", json, ...more], { timeout: 30_000, maxBuffer: 8 << 20 }).then(
       ({ stdout }) => JSON.parse(stdout) as any[],
@@ -75,7 +79,7 @@ async function ask(repo: string, list: List) {
   try {
     const all = latest(await gh(fields, "--state", "open", "--limit", "100"), await gh(fields, "--state", "closed", "--limit", "15"));
     // One request, without the checks: enough to know what became of a build's pull request.
-    const ended = await gh("number,state,url,headRefName,mergedAt,closedAt", "--state", "closed", "--limit", "100");
+    const ended = await gh("number,state,url,headRefName,mergedAt,closedAt,closingIssuesReferences", "--state", "closed", "--limit", "100");
     list.ended = ended.map((raw) => toPull(repo, { ...raw, title: "" }));
     const since = Date.now() - 24 * 3_600_000;
     list.value = all.filter((raw) => current(raw, since)).map((raw) => toPull(repo, raw));
