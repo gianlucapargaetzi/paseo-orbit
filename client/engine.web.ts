@@ -5,6 +5,7 @@ import { seenStates } from "./opened";
 import { BURST_MS, dissolves, placed, watchEnds, pullColor } from "./pulls";
 import { DEFAULT_SETTINGS, type OrbitSettings } from "../shared/settings";
 import { drift, type Mote } from "./drift";
+import { gapOf, hueOf, orbitPath, ringPoints, project, gyro, type Gyro, type Point } from "./gyro";
 import { onScreen } from "./current";
 import { createEffects } from "./effects.web";
 import { type Anchor, createSatellites, drawService } from "./satellites.web";
@@ -13,7 +14,7 @@ import { createPost, tethered, type Mail } from "./mail";
 import { drawMail, type Turns } from "./mail.web";
 import { createFlights, createMoon, type Mobile, phoneOrbit } from "./mobile";
 import { drawMobile } from "./mobile.web";
-import { helpersOf, NEAR, TINY, layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, stepAngle, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, beyond, type Build, type BuildRing, DOT } from "./layout";
+import { helpersOf, NEAR, TINY, layout, shownMoons, summarise, type Summed, type Sum, type Size, type Layout, type Memory, around, leavesOf, runsOf, runRing, absorbing, buildsOf, buildRing, ridersOf, ringRadii, roomOf, beyond, type Build, type BuildRing, DOT } from "./layout";
 import { atWork, hasSteps, hasBuilds, looksInside, ungroup, type Node, type Pull, type State } from "./model";
 import {
   CrewOrbit,
@@ -153,6 +154,11 @@ const seePull = watchEnds(seenStates);
 const FADE_MS = 1600;
 /** What a loose pull request takes up, number included, and how fast it swirls, in pixels. */
 const LOOSE_REACH = 24;
+/** How far the sessions that follow a pull request up circle it, and how large they are, in pixels. */
+const MOON = { out: 25, r: 6 };
+const SMALL_MOON = { out: 14, r: 3.5 };
+/** Of a follow-up that is done. */
+const DONE = "#7c86a6";
 const LOOSE_SPEED = 48;
 /** Its diamond sits this far left of the middle of diamond and number. */
 const LOOSE_OFFSET = 16;
@@ -240,13 +246,14 @@ export function createEngine(
   const memory: Memory = { offsets: new Map(), cast: "" };
   /** When each step and each workflow circle was first drawn in this view. */
   const born = new Map<string, number>();
-  type Ring = { owner: string; radius: number; steps: { angle: number; r: number; node: Node }[] };
+  /** A run's circle, or with `pulls` a build's ring. */
+  type Ring = { owner: string; radius: number; index: number; item: number; steps: { angle: number; r: number; node: Node }[]; pulls?: string[] };
   let rings = new Map<string, Ring>();
   /** The runs on a circle in this frame, wherever their session is drawn. */
   let circled: Layout["runs"] = [];
   let ended: (Ring & { t: number; into: boolean })[] = [];
-  /** Where a pull request still is after taking in its run, and how far it is on its way (0..1). */
-  const arriving = new Map<string, { radius: number; angle: number; move: number }>();
+  /** Where a pull request still is after taking in its ring, and how far it is on its way (0..1), by address. */
+  const arriving = new Map<string, { owner: string; x: number; y: number; move: number }>();
   let fresh = true;
   /** Where a run without steps was last drawn, by the session it circles, and measured from it. */
   const seeds = new Map<string, { dx: number; dy: number; r: number; node: Node; at: number }>();
@@ -256,7 +263,7 @@ export function createEngine(
   /** `dot` marks an agent on a build's ring: the pointer means the ring there, not the agent. */
   let targets: { node: Node; x: number; y: number; reach: number; solid: number; dot?: boolean }[] = [];
   /** The build rings of the last frame, each for its issue's session; `spread` is how far its agents reach off it. */
-  let rims: { node: Node; x: number; y: number; radius: number; spread: number }[] = [];
+  let rims: { node: Node; path: Point[]; at: Point; spread: number }[] = [];
   /** How the layout sized each shape, and the symbols it drew in place of several. */
   let sizes = new Map<string, Size>();
   let sums: Sum[] = [];
@@ -466,12 +473,70 @@ export function createEngine(
   const PULL_COLORS: Record<string, string> = { open: "#3fb950", draft: "#3fb950", merged: "#a371f7", closed: "#f85149" };
   /** Where the diamonds are drawn now, in canvas units, so that each can be clicked. */
   let pullHits: { left: number; right: number; y: number; url: string }[] = [];
-  function pullAt(event: { clientX: number; clientY: number }): string | null {
+  const inCanvas = (event: { clientX: number; clientY: number }) => {
     const rect = over.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / view.scale;
-    const y = (event.clientY - rect.top) / view.scale;
+    return { x: (event.clientX - rect.left) / view.scale, y: (event.clientY - rect.top) / view.scale };
+  };
+  function pullAt(event: { clientX: number; clientY: number }): string | null {
+    const { x, y } = inCanvas(event);
     return pullHits.find((p) => x >= p.left && x <= p.right && Math.abs(y - p.y) <= 10 / view.scale)?.url ?? null;
   }
+  /** The sessions following pull requests up, where this frame drew them, in canvas units. */
+  let moonsAt: { node: Node; x: number; y: number }[] = [];
+  const moonSize = () => (small ? SMALL_MOON : MOON);
+
+  /**
+   * The sessions that follow a pull request up, as small moons round it: one half of them behind
+   * its diamond, which `between` draws. Each is orange at work, red where it needs you, else grey.
+   */
+  function drawFollowers(ctx: any, follow: readonly Node[], x: number, y: number, time: number, between: () => void) {
+    if (!follow.length) return between();
+    const out = moonSize().out / view.scale;
+    const r = moonSize().r / view.scale;
+    const tilt = -0.35;
+    const moons = follow.map((node, k) => {
+      const a = clockOf(time) / 1500 + (k / follow.length) * Math.PI * 2;
+      const X = Math.cos(a) * out;
+      const Y = Math.sin(a) * out * 0.5;
+      return { node, k, front: Math.sin(a) > 0, x: x + X * Math.cos(tilt) - Y * Math.sin(tilt), y: y + X * Math.sin(tilt) + Y * Math.cos(tilt) };
+    });
+    const draw = ({ node, k, x, y }: (typeof moons)[number]) => {
+      const needs = node.state === "waiting" || node.state === "error";
+      const color = needs ? RED : node.state === "working" ? "#ffa257" : DONE;
+      const middle = middleOf();
+      if (node.state === "waiting") drawLight(ctx, x - middle.x, y - middle.y, r * 4, time);
+      ctx.save();
+      ctx.globalAlpha = needs ? 0.55 + 0.45 * flash(time) : 1;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color + "66";
+      ctx.lineWidth = 1.4;
+      // A little wider and narrower in turn, as a solid that turns.
+      const wide = r * (0.45 + 0.3 * Math.abs(Math.cos(clockOf(time) / (node.state === "working" ? 400 : 1600) + k)));
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + wide, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - wide, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      moonsAt.push({ node, x, y });
+      targets.push({ node, x: x - middle.x, y: y - middle.y, reach: r * 1.4, solid: r });
+    };
+    ctx.save();
+    ctx.strokeStyle = "#a9b4d6";
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(x, y, out, out * 0.5, tilt, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    moons.filter((m) => !m.front).forEach(draw);
+    between();
+    moons.filter((m) => m.front).forEach(draw);
+  }
+
   /** The pull requests of the builds drawn in this frame, on their rings. */
   let ridden: { pull: Pull; x: number; y: number; outward: number; bare?: number }[] = [];
   const openPull = (url: string) => (handlers.onPull ? handlers.onPull(url) : void window.open(url, "_blank", "noopener"));
@@ -573,7 +638,7 @@ export function createEngine(
   }
 
   /** The pull requests a shape shows. */
-  const shownPulls = (pulls: readonly Pull[] | undefined, time: number) => placed((pulls ?? []).filter((pull) => see(pull, time).visible));
+  const shownPulls = (pulls: readonly Pull[] | undefined, time: number) => placed((pulls ?? []).filter((pull) => see(pull, time).visible || !!pull.follow?.length));
 
   const toggles = (): Summed => ({
     subagents: settings.summariseSubagents,
@@ -614,7 +679,8 @@ export function createEngine(
     const reach = own * SIZE_PER_RADIUS;
     // A diamond with its number beside it takes about as much again as the way out to it.
     // With symbols the diamonds share their circle. Where space is tight no room is kept for the number.
-    const number = bare ? 7 / view.scale : 18 / view.scale;
+    const moonRoom = pulls.some((pull) => pull.follow?.length) ? (moonSize().out + moonSize().r) / view.scale : 0;
+    const number = Math.max(bare ? 7 / view.scale : 18 / view.scale, moonRoom);
     // Outside rings all share one circle. Pull requests on a circle of steps take no room of their own.
     if (clear) {
       const room = Math.max(pulls.length && !onRun ? number : 0, services.length ? 10 : 0);
@@ -636,8 +702,9 @@ export function createEngine(
     return round.pulls.map((pull, i) => {
       // On its run's circle, next in the row behind the last step.
       if (run) {
-        const angle = stepAngle(run.steps.length + i, time);
-        return { pull, x: x + Math.cos(angle) * run.radius, y: y + Math.sin(angle) * run.radius, outward: angle };
+        const angle = (run.steps.at(-1)?.angle ?? 0) + 1.5 * (i + 1) * gapOf(run.radius, run.item);
+        const at = project({ ...run.gyro, x, y }, angle);
+        return { pull, x: at.x, y: at.y, outward: Math.atan2(at.y - y, at.x - x) };
       }
       const angle = around(round.moons + i, round.total, time, pace);
       const radius = inner + 16 / view.scale;
@@ -679,18 +746,50 @@ export function createEngine(
     });
   }
 
+  /** What a ring's turning goes by: it stands with reduced motion asked for. */
+  const clockOf = (time: number) => (still ? 0 : time);
+
   /** A node's runs on their circles round (`x`, `y`), where no layout places them. */
-  function ring(node: Node, x: number, y: number, radius: number, gap: number, time: number): Layout["runs"] {
-    const runs = (settings.summariseWorkflow ? [] : runsOf(node)).map(([run, steps], i) => {
-      const out = radius + i * gap;
-      const placed = steps.map((step, n) => {
-        const angle = stepAngle(n, time);
-        return { key: step.key, node: step, x: x + Math.cos(angle) * out, y: y + Math.sin(angle) * out, r: 0, depth: (Math.sin(angle) + 1) / 2, angle };
-      });
-      return { id: `${node.key}|${run}`, run, owner: node.key, x, y, radius: out, steps: placed };
-    });
+  function ring(node: Node, x: number, y: number, radius: number, gap: number, item: number, time: number): Layout["runs"] {
+    const of = (settings.summariseWorkflow ? 0 : runsOf(node).length) + buildsOf(node).length;
+    const runs = (settings.summariseWorkflow ? [] : runsOf(node)).map(([run, steps], i) =>
+      runRing(node.key, run, steps, x, y, radius + i * gap, item, time, { i, of }, clockOf(time)),
+    );
     circled.push(...runs);
     return runs;
+  }
+
+  /**
+   * A workflow's ring in its colour, from angle `from` for `sweep` of a turn: the half behind its
+   * middle under the shapes, the half in front over them. `tint` is a state that outshines the
+   * colour, `lit` that the pointer is on it and `dim` that it is on another.
+   */
+  function drawOrbit(g: Gyro, index: number, sweep: number, { from = 0, strength = 1, tint, lit, dim }: { from?: number; strength?: number; tint?: number[] | null; lit?: boolean; dim?: boolean } = {}) {
+    if (sweep <= 0) return;
+    const middle = middleOf();
+    const color = tint ? `rgb(${tint})` : hueOf(index);
+    const thin = (lit ? 2 : 1) * (small ? 0.8 : 1);
+    const shifted = { ...g, x: middle.x + g.x, y: middle.y + g.y };
+    for (const [a, b] of orbitPath(shifted, from, sweep, { color, strength: strength * (dim ? 0.28 : 1), width: thin })) {
+      const deep = (a.depth + b.depth) / 2;
+      const ctx = (a.z + b.z > 0 ? near : far).getContext("2d");
+      const width = (0.6 + 1.3 * deep) * thin;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      // A ring that needs you glows round its line.
+      if (tint) {
+        ctx.lineWidth = width * 5;
+        ctx.globalAlpha = 0.25 * strength;
+        ctx.stroke();
+      }
+      ctx.lineWidth = width;
+      ctx.globalAlpha = (tint ? 1 : 0.16 + 0.68 * deep) * strength * (dim ? 0.28 : 1);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   /** A build's ring round its lead, with all it has on it. */
@@ -698,9 +797,14 @@ export function createEngine(
     const tint = tintOf(ring.node);
     // A retry's ring is on screen with any of its attempts.
     const strength = pulse(ring.node, time, ring.attempts);
-    if (tint === RED_RGB || tint === GREEN_RGB) drawLit(ring, tint, strength);
-    else drawCircle(ring.x, ring.y, ring.radius, 1, undefined, strength);
-    rims.push({ node: ring.node, x: ring.x, y: ring.y, radius: ring.radius, spread: Math.max(0, ...ring.dots.map((dot) => dot.r * 1.4)) });
+    const over = onRim ? hovered : null;
+    const lit = over === ring.node.key;
+    drawOrbit(ring.gyro, ring.index, 1, { strength, tint: tint === RED_RGB || tint === GREEN_RGB ? tint : null, lit, dim: !!over && !lit });
+    const path = ringPoints(ring.gyro);
+    const spread = Math.max(0, ...ring.dots.map((dot) => dot.r * 1.4));
+    // Where the figure looks for it: at its first agent, else at where its row starts.
+    const at = ring.dots[0] ?? path[0]!;
+    rims.push({ node: ring.node, path, at: { x: at.x, y: at.y, z: 0, depth: 0.5 }, spread });
     sums.push(...ring.sums);
     const ctx = near.getContext("2d");
     const middle = middleOf();
@@ -737,22 +841,6 @@ export function createEngine(
     );
   }
 
-  /** A ring that needs you, or has an answer you have not read: its colour, with a glow round it. */
-  function drawLit(ring: BuildRing, tint: number[], strength: number) {
-    const ctx = far.getContext("2d");
-    const middle = middleOf();
-    ctx.save();
-    ctx.strokeStyle = `rgb(${tint})`;
-    ctx.beginPath();
-    ctx.arc(middle.x + ring.x, middle.y + ring.y, ring.radius, 0, Math.PI * 2);
-    for (const [width, alpha] of [[7, 0.3], [2, 1]] as const) {
-      ctx.lineWidth = width;
-      ctx.globalAlpha = alpha * strength;
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   /** Inside a lead: its builds on rings round the figure, outside all else of it. */
   function ringsRound(center: Node | null, time: number): BuildRing[] {
     const builds = center ? buildsOf(center) : [];
@@ -775,7 +863,10 @@ export function createEngine(
     const extra = rooms.reduce((sum, room) => sum + room.in + room.out - 2 * agent, 0);
     const gap = builds.length > 1 ? Math.max(3, Math.min(diamonds ? BUILD_GAP.full : BUILD_GAP.dots, (edge - from - agent - extra) / (builds.length - 1))) : 0;
     const radii = ringRadii(rooms, from, gap, agent);
-    return rings.map(({ build, riders, marks }, i) => buildRing(build, riders, marks, center.key, 0, 0, radii[i]!, diamonds, time));
+    const own_runs = diamonds ? runsOf(center).length : 0;
+    return rings.map(({ build, riders, marks }, i) =>
+      buildRing(build, riders, marks, center.key, 0, 0, radii[i]!, diamonds, time, { i: own_runs + i, of: own_runs + rings.length }, clockOf(time)),
+    );
   }
 
   /**
@@ -784,7 +875,7 @@ export function createEngine(
    * circle are taken out of `crew`.
    */
   function line(crew: any[], center: Node, time: number) {
-    const runs = ring(center, 0, 0, runsFrom(), RING_GAP, time);
+    const runs = ring(center, 0, 0, runsFrom(), RING_GAP, hubRadius() * 0.7, time);
     const spots = new Map(runs.flatMap((run) => run.steps).map((spot) => [spot.key, spot]));
     const others = scene.bodies.filter((n) => !n.step).map((n) => n.key);
     const past = hubRim() ? hubReach(time) + 30 : 0;
@@ -1092,6 +1183,7 @@ export function createEngine(
       grow: small ? SMALL_GROW : 1,
       trim: small ? SMALL_TRIM : 1,
       now: time,
+      still,
       memory,
       summed: toggles(),
       extra: (node) => extraOf(node, time),
@@ -1137,27 +1229,12 @@ export function createEngine(
       if (p === 0) return { key: step.key, x: step.x, y: step.y, grow: 0 };
       const before = run.steps[i - 1] ?? step;
       const angle = before.angle + (step.angle - before.angle) * easeBoth(p);
-      const x = run.x + Math.cos(angle) * run.radius;
-      const y = run.y + Math.sin(angle) * run.radius;
+      const { x, y } = project(run.gyro, angle);
       if (p < 1) drawBud(x, y, Math.sin(p * Math.PI));
       return { key: step.key, x, y, grow: i ? 0.3 + 0.7 * spring(p) : spring(p) };
     });
-    drawCircle(run.x, run.y, run.radius, move, first.angle);
+    drawOrbit(run.gyro, run.index, move, { from: first.angle });
     return at;
-  }
-
-  function drawCircle(x: number, y: number, radius: number, sweep: number, from = -Math.PI / 2, strength = 1) {
-    if (sweep <= 0) return;
-    const ctx = far.getContext("2d");
-    const middle = middleOf();
-    ctx.save();
-    ctx.strokeStyle = "#ffa257";
-    ctx.globalAlpha = 0.4 * strength;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(middle.x + x, middle.y + y, radius, from, from + Math.PI * 2 * Math.min(1, sweep));
-    ctx.stroke();
-    ctx.restore();
   }
 
   /** 0..1 since something first showed; what was there when the view opened is complete. */
@@ -1167,29 +1244,34 @@ export function createEngine(
     return Math.min(1, (time - at) / ms);
   }
 
+  /** Where `a` is on a ring of `owner`, as it turns now. */
+  const onRing = (ring: Ring, owner: { x: number; y: number }, time: number) => gyro(ring.index, owner.x, owner.y, ring.radius, clockOf(time));
+  /** Where its pull request is on it: just past the last step. */
+  const pastRow = (ring: Ring) => (ring.steps.at(-1)?.angle ?? 0) + 1.5 * gapOf(ring.radius, ring.item);
+
   /**
-   * A run that ended with a pull request on its circle: at `k` (0..1) its steps slide round
-   * into that, the circle unwinds behind them, and the diamond then leaves for its own orbit.
+   * A workflow that ended with a pull request on its ring: at `k` (0..1) its steps slide round
+   * into that, the ring unwinds behind them, and the diamond then leaves for its own orbit.
    */
-  function drawAbsorbed(ring: Ring, owner: { x: number; y: number }, k: number, time: number) {
+  function drawAbsorbed(ring: Ring, owner: { x: number; y: number }, url: string | undefined, k: number, time: number) {
     const n = ring.steps.length;
     const gather = part(k, 0, 0.7);
-    const at = stepAngle(n, time);
+    const g = onRing(ring, owner, time);
+    const at = pastRow(ring);
     let taken = 0;
     ring.steps.forEach((step, i) => {
       const p = easeBoth(absorbing(i, n, gather));
       if (p === 1) return void (taken += 1);
-      const home = stepAngle(i, time);
-      const angle = home + (at - home) * p;
-      drawSmall(step.node, owner.x + Math.cos(angle) * ring.radius, owner.y + Math.sin(angle) * ring.radius, 1, step.r * SIZE_PER_RADIUS * (1 - 0.6 * p), i, time);
+      const spot = project(g, step.angle + (at - step.angle) * p);
+      drawSmall(step.node, spot.x, spot.y, spot.depth, step.r * SIZE_PER_RADIUS * (1 - 0.6 * p), i, time);
     });
-    const from = stepAngle(0, time) + (at - stepAngle(0, time)) * easeBoth(gather);
-    drawCircle(owner.x, owner.y, ring.radius, (at - from) / (Math.PI * 2), from);
-    const spot = { x: owner.x + Math.cos(at) * ring.radius, y: owner.y + Math.sin(at) * ring.radius };
+    const from = (ring.steps[0]?.angle ?? at) + (at - (ring.steps[0]?.angle ?? at)) * easeBoth(gather);
+    drawOrbit(g, ring.index, 1 - gather, { from: at });
+    const spot = project(g, n ? at : from);
     const move = easeBoth(part(k, 0.75, 1));
     // The light grows with every step it has taken in.
     if (taken) drawBud(spot.x, spot.y, 1 - move, 10 + taken * 3);
-    arriving.set(ring.owner, { radius: ring.radius, angle: at, move });
+    if (url) arriving.set(url, { owner: ring.owner, x: spot.x - owner.x, y: spot.y - owner.y, move });
   }
 
   const sumColor = (node: Node) => {
@@ -1268,14 +1350,14 @@ export function createEngine(
       const m = open && owner ? (time - open.t) / OPEN_MS : 1;
       if (m >= 1) {
         opening.delete(run.id);
-        drawCircle(run.x, run.y, run.radius, since(run.id, time, CIRCLE_MS));
+        drawOrbit(run.gyro, run.index, since(run.id, time, CIRCLE_MS));
       } else {
         const { seed } = open!;
         const from = { ...seed, x: owner!.x + seed.dx, y: owner!.y + seed.dy };
         for (const step of drawOpening(run, from, m, time)) riding.set(step.key, step);
       }
       for (const step of run.steps) steps.add(step.key);
-      next.set(run.id, { owner: run.owner, radius: run.radius, steps: run.steps.map(({ angle, r, node }) => ({ angle, r, node })) });
+      next.set(run.id, { owner: run.owner, radius: run.radius, index: run.index, item: run.item, steps: run.steps.map(({ angle, r, node }) => ({ angle, r, node })) });
     }
     // Bodies are painted with the orbit; all others here.
     const bodies = new Set(scene.bodies.map((b) => b.key));
@@ -1293,33 +1375,68 @@ export function createEngine(
     }
     plan.sums.forEach((sum, n) => drawSum(sum, n, time));
     for (const build of plan.builds) drawBuild(build, time);
+    keepRings(next, plan, time);
+    fresh = false;
+  }
+
+  /**
+   * Keeps what is on a ring now, and plays out those that are gone: a run that ended, and a
+   * build's ring whose pull request went on to circle its lead alone.
+   */
+  function keepRings(next: Map<string, Ring>, plan: Layout | null, time: number) {
+    for (const build of [...(plan?.builds ?? []), ...hubBuilds]) {
+      // Angles are only those of the dots' places, measured on the ring itself.
+      const g = build.gyro;
+      const angle = (spot: { x: number; y: number }) => {
+        const dx = spot.x - g.x;
+        const dy = spot.y - g.y;
+        const turned = Math.atan2(dy, dx) - g.node;
+        return Math.atan2(Math.sin(turned) / Math.cos(g.incl), Math.cos(turned));
+      };
+      const urls = pullsOf(build.attempts, time).flatMap((pull) => pull.url ?? []);
+      next.set(`${build.owner}|build|${build.issue}`, {
+        owner: build.owner,
+        radius: build.radius,
+        index: build.index,
+        item: build.dots[0]?.r ?? hubRadius() * 0.7,
+        steps: build.dots.map((dot) => ({ angle: angle(dot), r: dot.r, node: dot.node })),
+        pulls: urls,
+      });
+    }
+    const ownerAt = (key: string) => plan?.spots.get(key) ?? (scene.center?.key === key ? { x: 0, y: 0, node: scene.center } : undefined);
     // A run that became a symbol has not ended.
-    const summed = new Set(plan.sums.filter((sum) => sum.kind === "workflow").map((sum) => sum.owner));
-    for (const [id, ring] of rings)
-      if (!next.has(id) && !summed.has(ring.owner))
-        ended.push({ ...ring, t: time, into: settings.pullRequests && !!plan.spots.get(ring.owner)?.node.pulls?.length });
+    const summed = new Set((plan?.sums ?? []).filter((sum) => sum.kind === "workflow").map((sum) => sum.owner));
+    for (const [id, ring] of rings) {
+      if (next.has(id) || (!ring.pulls && summed.has(ring.owner))) continue;
+      const theirs = ownerAt(ring.owner)?.node.pulls;
+      if (ring.pulls) {
+        // A build's ring plays out only where its pull request moved on to the lead.
+        if (theirs?.some((pull) => ring.pulls!.includes(pull.url ?? ""))) ended.push({ ...ring, t: time, into: true });
+      } else ended.push({ ...ring, t: time, into: settings.pullRequests && !!theirs?.length });
+    }
     rings = next;
-    ended = ended.filter((ring) => time - ring.t < (ring.into ? ABSORB_MS : EXIT_MS) && plan.spots.has(ring.owner));
+    ended = ended.filter((ring) => time - ring.t < (ring.into ? ABSORB_MS : EXIT_MS) && ownerAt(ring.owner));
     for (const ring of ended) {
-      const owner = plan.spots.get(ring.owner)!;
+      const owner = ownerAt(ring.owner)!;
       if (ring.into) {
-        drawAbsorbed(ring, owner, (time - ring.t) / ABSORB_MS, time);
+        const pulls = shownPulls(owner.node.pulls, time);
+        const url = (ring.pulls ? pulls.find((pull) => ring.pulls!.includes(pull.url ?? "")) : pulls[0])?.url;
+        drawAbsorbed(ring, owner, url, (time - ring.t) / ABSORB_MS, time);
         continue;
       }
       const exit = (time - ring.t) / EXIT_MS;
+      const g = onRing(ring, owner, time);
       // The circle unwinds once most steps have left it.
-      drawCircle(owner.x, owner.y, ring.radius, 1 - Math.max(0, (exit - 0.45) / 0.55));
+      drawOrbit(g, ring.index, 1 - Math.max(0, (exit - 0.45) / 0.55));
       ring.steps.forEach((step, n) => {
         // One after another, each spirals into its session and shrinks.
         const q = Math.max(0, Math.min(1, (exit - (n / ring.steps.length) * 0.45) / 0.5));
         if (q === 1) return;
-        const radius = ring.radius * (1 - q * q);
-        const angle = step.angle + q * 1.4;
+        const spot = project({ ...g, radius: ring.radius * (1 - q * q) }, step.angle + q * 1.4);
         const size = step.r * SIZE_PER_RADIUS * (1 - 0.7 * q);
-        drawSmall(step.node, owner.x + Math.cos(angle) * radius, owner.y + Math.sin(angle) * radius, 1, size, n, time);
+        drawSmall(step.node, spot.x, spot.y, spot.depth, size, n, time);
       });
     }
-    fresh = false;
   }
 
   /** The sessions `drawMoons` placed in this frame, for the pointer to land on. */
@@ -1327,12 +1444,12 @@ export function createEngine(
 
   /** A body's children circle it, drawn as the same solids, smaller. */
   function drawMoons(cm: any, node: Node, time: number) {
-    const runs = ring(node, cm.x, cm.y, cm.size * 1.25, cm.size * 0.4, time);
+    const size = cm.size * (small ? 0.6 : 0.5);
+    const runs = ring(node, cm.x, cm.y, cm.size * 1.25, cm.size * 0.4, size / SIZE_PER_RADIUS, time);
     const { leaves: others, sums: symbols } = summaryOf(node, shownMoons(node, MAX_MOONS));
     const moons = others.length + symbols.length;
     const places = moons + extraOf(node, time);
     const builds = buildsOf(node);
-    const size = cm.size * (small ? 0.6 : 0.5);
     runs.forEach((run) =>
       run.steps.forEach((spot, i) => {
         if (atWork(spot.node)) drawLink(far.getContext("2d"), cm.x, cm.y, spot.x, spot.y, spot.node, time);
@@ -1396,7 +1513,7 @@ export function createEngine(
       drawSum(sum, n, time);
     });
     rings.forEach(({ build, riders, marks }, i) =>
-      drawBuild(buildRing(build, riders, marks, node.key, cm.x, cm.y, radii[i]!, diamonds, time), time),
+      drawBuild(buildRing(build, riders, marks, node.key, cm.x, cm.y, radii[i]!, diamonds, time, { i: runs.length + i, of: runs.length + rings.length }, clockOf(time)), time),
     );
   }
 
@@ -1463,10 +1580,9 @@ export function createEngine(
   function gaze(time: number) {
     if (pointer) return;
     // A build waits on its ring, where its first agent is: the ring's middle may be the figure itself.
-    const angle = stepAngle(0, time);
     const waiting = [
       ...targets.filter((t) => t.node.kind !== "subagent"),
-      ...rims.map(({ node, x, y, radius }) => ({ node, x: x + Math.cos(angle) * radius, y: y + Math.sin(angle) * radius })),
+      ...rims.map(({ node, at }) => ({ node, x: at.x, y: at.y })),
     ].filter((t) => t.node.state === "waiting");
     const at = waiting[Math.floor(time / GAZE_MS) % (waiting.length || 1)];
     if (at) sim.pointer.move(at.x / figurePx, at.y / figurePx);
@@ -1476,7 +1592,7 @@ export function createEngine(
 
   /** Lets the pull requests without a session swirl between the shapes. */
   function drawLoose(ctx: any, middle: { x: number; y: number }, now: number, elapsed: number, done: Map<string, { x: number; y: number; color: string }>) {
-    const here = loose.filter((n) => see(n.pulls![0]!, now).visible);
+    const here = loose.filter((n) => shownPulls(n.pulls, now).length);
     const unit = 1 / view.scale;
     const obstacles = [
       { x: 0, y: 0, r: hubReach(now) },
@@ -1493,7 +1609,7 @@ export function createEngine(
       const pull = node.pulls![0]!;
       const x = mote.x - LOOSE_OFFSET * unit;
       // drawPull puts the diamond beside a shape: here there is none.
-      drawPull(ctx, pull, middle.x + x - 8, middle.y + mote.y, 0, now);
+      drawFollowers(ctx, pull.follow ?? [], middle.x + x, middle.y + mote.y, now, () => drawPull(ctx, pull, middle.x + x - 8, middle.y + mote.y, 0, now));
       if (dissolves(pull.state, settings.keepMerged === "0"))
         done.set(pull.url ?? String(pull.number), { x: middle.x + x, y: middle.y + mote.y, color: PULL_COLORS[pull.state]! });
       targets.push({ node, x: mote.x, y: mote.y, reach: LOOSE_REACH * unit, solid: 0 });
@@ -1593,6 +1709,7 @@ export function createEngine(
     rims = [];
     moonTargets = [];
     pullHits = [];
+    moonsAt = [];
     ridden = [];
     for (const cm of crew) {
       const node = byKey.get(cm.id);
@@ -1606,7 +1723,7 @@ export function createEngine(
       if (!plan) drawMoons(cm, node, now);
     }
     // The layout draws its own circles.
-    if (!plan) for (const run of circled) drawCircle(run.x, run.y, run.radius, 1);
+    if (!plan) for (const run of circled) drawOrbit(run.gyro, run.index, 1);
     arriving.clear();
     if (plan) drawArranged(plan, now);
     const middle = { x: view.width / 2 / view.scale, y: full.height / 2 / view.scale };
@@ -1659,9 +1776,18 @@ export function createEngine(
     if (settings.pullRequests) {
       const show = (pull: Pull, x: number, y: number, outward?: number, bare?: number) => {
         // drawPull puts the diamond beside a shape: here the place is already the diamond's.
-        drawPull(overlay, pull, x - 8, y, 0, now, outward, bare);
+        drawFollowers(overlay, pull.follow ?? [], x, y, now, () => drawPull(overlay, pull, x - 8, y, 0, now, outward, bare));
         if (dissolves(pull.state, settings.keepMerged === "0"))
           done.set(pull.url ?? String(pull.number), { x, y, color: PULL_COLORS[pull.state]! });
+      };
+      /** Round its owner from the ring to its place, the short way, never across it. */
+      const way = (pull: Pull, centre: { x: number; y: number }, from: { x: number; y: number; move: number }, to: { x: number; y: number }, bare?: number) => {
+        const a = Math.atan2(from.y, from.x);
+        const turn = Math.atan2(to.y - centre.y, to.x - centre.x) - a;
+        const angle = a + Math.atan2(Math.sin(turn), Math.cos(turn)) * from.move;
+        const r = Math.hypot(from.x, from.y);
+        const radius = r + (Math.hypot(to.x - centre.x, to.y - centre.y) - r) * from.move;
+        show(pull, centre.x + Math.cos(angle) * radius, centre.y + Math.sin(angle) * radius, from.move ? undefined : angle, bare);
       };
       for (const { node, x, y, reach, solid } of targets)
         if (node.kind !== "pull") {
@@ -1674,19 +1800,15 @@ export function createEngine(
           const inner = at ? at - 16 / view.scale : reach * 0.55;
           const round = crowd(node, moonsOf(node), now);
           const run = round.onRun ? circled.findLast((run) => run.owner === node.key) : undefined;
-          for (const [n, spot] of circling(round, middle.x + x, middle.y + y, inner, now, pace, run).entries()) {
-            // The first one is still where it took in its run, or on its way from there.
-            const from = n === 0 ? arriving.get(node.key) : undefined;
+          for (const spot of circling(round, middle.x + x, middle.y + y, inner, now, pace, run)) {
+            // Still where it took in its ring, or on its way from there.
+            const taken = arriving.get(spot.pull.url ?? "");
+            const from = taken?.owner === node.key ? taken : undefined;
             const outward = "outward" in spot ? spot.outward : clear ? Math.atan2(spot.y - middle.y - y, spot.x - middle.x - x) : undefined;
             if (!from) show(spot.pull, spot.x, spot.y, outward, bare);
             else {
               // Round the session to its place, the short way, never across it.
-              const cx = middle.x + x;
-              const cy = middle.y + y;
-              const turn = Math.atan2(spot.y - cy, spot.x - cx) - from.angle;
-              const angle = from.angle + Math.atan2(Math.sin(turn), Math.cos(turn)) * from.move;
-              const radius = from.radius + (Math.hypot(spot.x - cx, spot.y - cy) - from.radius) * from.move;
-              show(spot.pull, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, from.move ? undefined : from.angle, bare);
+              way(spot.pull, { x: middle.x + x, y: middle.y + y }, from, spot, bare);
             }
           }
         }
@@ -1697,8 +1819,11 @@ export function createEngine(
       const inner = ringed || inHub() ? hubCircle() - 16 / view.scale : core();
       const round = crowd(scene.center, inHub(), now);
       const run = round.onRun ? circled.findLast((run) => run.owner === scene.center?.key) : undefined;
-      for (const spot of circling(round, middle.x, middle.y, inner, now, pace, run))
-        show(spot.pull, spot.x, spot.y, "outward" in spot ? spot.outward : ringed ? Math.atan2(spot.y - middle.y, spot.x - middle.x) : undefined);
+      for (const spot of circling(round, middle.x, middle.y, inner, now, pace, run)) {
+        const taken = arriving.get(spot.pull.url ?? "");
+        if (taken && taken.owner === scene.center?.key) way(spot.pull, middle, taken, spot);
+        else show(spot.pull, spot.x, spot.y, "outward" in spot ? spot.outward : ringed ? Math.atan2(spot.y - middle.y, spot.x - middle.x) : undefined);
+      }
     }
     if (settings.pullRequests) drawLoose(overlay, middle, now, elapsed, done);
     drawLeaving(overlay, done, now);
@@ -1772,7 +1897,13 @@ export function createEngine(
     let rim: (typeof rims)[number] | null = null;
     let off = Number.POSITIVE_INFINITY;
     for (const ring of rims) {
-      const d = Math.abs(Math.hypot(ring.x - x, ring.y - y) - ring.radius);
+      const d = Math.min(...ring.path.map((a, i) => {
+        const b = ring.path[(i + 1) % ring.path.length]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
+      }));
       if (d < Math.max(RIM_GRIP / view.scale, ring.spread) && d < off) {
         rim = ring;
         off = d;
@@ -1803,7 +1934,9 @@ export function createEngine(
   };
   const onClick = (event: any) => {
     // The diamond comes before the shape it sits on.
-    const url = pullAt(event);
+    // Unless the pointer is on one of its moons.
+    const at2 = inCanvas(event);
+    const url = moonsAt.some((m) => Math.hypot(m.x - at2.x, m.y - at2.y) <= (moonSize().r * 1.4) / view.scale) ? null : pullAt(event);
     if (url) return openPull(url);
     const held = onRim ? rims.find((r) => r.node.key === hovered) : targets.find((t) => !t.dot && t.node.key === hovered);
     const at = held ? { node: held.node, rim: onRim } : hit(event);

@@ -19,6 +19,13 @@ export const LINK_HOST_LABEL = "orbit.parent-server-id";
 /** Set on an agent to place it in the company: director, project-lead, issue-lead, engineer. */
 export const ROLE_LABEL = "orbit.role";
 
+/** What a session that follows a pull request up is titled, as leads and dispatch name them. */
+const FOLLOW_UP = /^(?:Review|Repair|Fix|After) (?:PR )?#(\d+)\b/;
+const followsOf = (title: string | null) => {
+  const number = FOLLOW_UP.exec(title ?? "")?.[1];
+  return number ? Number(number) : undefined;
+};
+
 /** Where a session hangs in the tree and what it is there, read from its labels. */
 export function readLabels(labels: Record<string, string> | null | undefined): Pick<Session, "parentId" | "parentHost" | "role" | "scope"> {
   return {
@@ -97,7 +104,20 @@ export function workflowSteps(metadata: unknown, status: string): Session["subag
   );
 }
 /** `building`: a workflow for it still runs. */
-export type Pull = { number?: number; title: string; checks: string; state: string; url?: string; doneAt?: number; building?: boolean };
+export type Pull = {
+  number?: number;
+  title: string;
+  checks: string;
+  state: string;
+  url?: string;
+  doneAt?: number;
+  building?: boolean;
+  repo?: string;
+  branch?: string;
+  closes?: number[];
+  /** The sessions that follow it up, which circle it. */
+  follow?: Node[];
+};
 /** `generic`: the name is only the project folder's, so a session title says more. */
 export type Workspace = { id: string; name: string; status: string; generic?: boolean; project?: string; checkout?: Checkout };
 export type HostData = {
@@ -134,6 +154,8 @@ export type Node = {
   scope?: string | null;
   /** Set on a build its project lead started: it is that lead's ring of this issue, not a shape. */
   issue?: number;
+  /** The number its title says it follows up: a pull request, or the issue of one. */
+  follows?: number;
   /** A session with workflow steps, shown or long over, or a run still without them. */
   stepped?: boolean;
   /** A working plain build: the one session of its issue, without steps. A shard, not a ring. */
@@ -250,6 +272,7 @@ export function buildTree(given: readonly HostData[], screenHost: string): Node[
           key,
           name,
           kind: "session",
+          follows: followsOf(s.title),
           state,
           reason,
           unread: s.unread,
@@ -550,7 +573,7 @@ export function hasBuilds(node: Node): boolean {
 export function pathTo(nodes: readonly Node[], key: string | null): Node[] {
   for (const node of nodes) {
     if (node.key === key) return [node];
-    const below = pathTo(node.children, key);
+    const below = pathTo([...node.children, ...followersOf(node)], key);
     if (below.length) return [node, ...below];
   }
   return [];
@@ -562,13 +585,76 @@ export const looksInside = (node: Node) => node.children.length > 0 && !node.sha
 /** A session at work, which whoever started it waits for. */
 export const atWork = (node: Node) => node.kind === "session" && (node.state === "working" || node.state === "waiting");
 
-/** Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes. */
-export function dropDonePulls(nodes: readonly Node[], ms: number, now: number): Node[] {
-  return nodes.flatMap((node) => {
-    const kept = node.pulls?.filter((pull) => pull.doneAt === undefined || now - pull.doneAt < ms);
-    if (node.kind === "pull" && !kept?.length) return [];
-    return [{ ...node, pulls: kept?.length ? kept : undefined, children: dropDonePulls(node.children, ms, now) }];
-  });
+/** The sessions circling a node's pull requests. */
+export const followersOf = (node: Node): Node[] => node.pulls?.flatMap((pull) => pull.follow ?? []) ?? [];
+
+/** At work or in need of you: a pull request is not done with while one of these follows it up. */
+const live = (node: Node) => node.state === "working" || node.state === "waiting" || node.state === "error";
+
+/**
+ * Which pull request each follow-up session circles, by its key: one of its repository that has
+ * its number, or closes the issue of that number. Only a pull request off every ring is followed,
+ * and only by a session with nothing of a workflow or sessions under it.
+ */
+function followUps(nodes: readonly Node[]): Map<string, { url: string; node: Node }> {
+  const pulls: Pull[] = [];
+  const sessions: Node[] = [];
+  const walk = (node: Node) => {
+    // On a build's ring, or on the circle of a run, it has no room for moons yet.
+    if (node.issue === undefined && !node.children.some((c) => c.step))
+      for (const pull of node.pulls ?? []) if (!pull.building) pulls.push(pull);
+    if (node.kind === "session" && node.follows !== undefined && node.issue === undefined && !node.stepped && !node.pulls && !node.role && !node.children.some((c) => c.kind === "session")) sessions.push(node);
+    node.children.forEach(walk);
+  };
+  nodes.forEach(walk);
+  // Open ones first, so a new attempt is followed rather than the one it replaced.
+  const open = (pull: Pull) => Number(pull.state === "open" || pull.state === "draft");
+  pulls.sort((a, b) => open(b) - open(a));
+  const found = new Map<string, { url: string; node: Node }>();
+  // By key, which never changes: none swaps its place round the pull request.
+  sessions.sort((a, b) => a.key.localeCompare(b.key));
+  for (const node of sessions) {
+    const own = pulls.filter((p) => p.url && p.repo && p.repo.slice(p.repo.lastIndexOf("/") + 1) === node.project);
+    const issue = (p: Pull) => /(?:^|\/)(\d+)-/.exec(p.branch ?? "")?.[1];
+    const pull = own.find((p) => p.number === node.follows) ?? own.find((p) => p.closes?.includes(node.follows!) || issue(p) === String(node.follows));
+    if (pull) found.set(node.key, { url: pull.url!, node });
+  }
+  return found;
+}
+
+/**
+ * Takes off the pull requests merged or closed longer than `ms` ago, with their own shapes, and
+ * hangs each follow-up session on the pull request it circles. A done one stays while a follow-up
+ * is at work. With `show` off no pull request is drawn, so nothing circles one.
+ */
+export function dropDonePulls(nodes: readonly Node[], ms: number, now: number, show = true): Node[] {
+  const found = show ? followUps(nodes) : new Map<string, { url: string; node: Node }>();
+  const followers = new Map<string, Node[]>();
+  for (const { url, node } of found.values()) followers.set(url, [...(followers.get(url) ?? []), node]);
+  const moved = new Set<string>();
+  const kept = new Map<Pull, Node[]>();
+  // What stays is settled first, so that a follow-up of one that goes keeps its place.
+  const settle = (node: Node) => {
+    for (const pull of node.pulls ?? []) {
+      const follow = [...(pull.follow ?? []), ...((node.issue === undefined && followers.get(pull.url ?? "")) || [])];
+      if (pull.doneAt !== undefined && now - pull.doneAt >= ms && !follow.some(live)) continue;
+      kept.set(pull, follow);
+      for (const f of follow) moved.add(f.key);
+    }
+    node.children.forEach(settle);
+  };
+  nodes.forEach(settle);
+  const walk = (list: readonly Node[]): Node[] =>
+    list.flatMap((node) => {
+      if (moved.has(node.key)) return [];
+      const pulls = node.pulls?.flatMap((pull) => {
+        const follow = kept.get(pull);
+        return follow ? [follow.length ? { ...pull, follow } : pull] : [];
+      });
+      if (node.kind === "pull" && !pulls?.length) return [];
+      return [{ ...node, pulls: pulls?.length ? pulls : undefined, children: walk(node.children) }];
+    });
+  return walk(nodes);
 }
 
 /** What the pull request of a build was last seen as. */
@@ -576,22 +662,30 @@ export type Fate = "open" | "merged";
 /** How many builds are remembered. */
 const FATES = 200;
 
-/** How long a ring stays once its merge is seen, so that the burst is over before it goes. */
-export const PARTING_MS = 4_000;
-/** Shared by the views: the rings on their way out, since when in sight (null: not yet). */
-const partingRings = new Map<string, number | null>();
+const finished = (node: Node) => (node.state === "idle" || node.state === "inactive") && !node.building;
 
 /**
- * A plain build, the one session of its issue and without workflow steps, is a shard while it
- * works or needs you. Done, only its pull request is left, round its lead; without one it keeps
- * its ring.
+ * Where a build's pull request goes. A plain build, the one session of its issue and without
+ * workflow steps, is a shard while it works or needs you; done, only its pull request is left,
+ * round its lead. Any other build keeps its ring, with its pull request on it, until all its
+ * attempts are finished: then the ring goes too. Without a pull request the ring stays.
  */
-function plainBuilds(nodes: readonly Node[]): Node[] {
+function landBuilds(nodes: readonly Node[], show: boolean): Node[] {
   return nodes.map((node) => {
-    const children = plainBuilds(node.children);
+    const children = landBuilds(node.children, show);
     const landed: Pull[] = [];
     const kept = children.flatMap((child) => {
-      if (child.issue === undefined || child.stepped || children.some((c) => c !== child && c.issue === child.issue)) return [child];
+      if (child.issue === undefined) return [child];
+      const attempts = children.filter((c) => c.issue === child.issue);
+      const plain = !child.stepped && attempts.length === 1;
+      if (!plain) {
+        // A follow-up is not the workflow: it keeps no ring once that is over.
+        const builds = attempts.filter((c) => c.follows === undefined);
+        if (!show || !builds.length || !builds.every(finished) || !attempts.some((c) => c.pulls?.length)) return [child];
+        landed.push(...(child.pulls ?? []));
+        if (child.follows !== undefined) return [{ ...child, issue: undefined, pulls: undefined }];
+        return child.children.filter((c) => c.kind === "session");
+      }
       // Its pull requests circle the lead from the start, and stay there once it is done.
       landed.push(...(child.pulls ?? []));
       if (child.state !== "idle" && child.state !== "inactive") return [{ ...child, pulls: undefined, shard: true }];
@@ -599,7 +693,9 @@ function plainBuilds(nodes: readonly Node[]): Node[] {
       // What it started itself stays a shape.
       return child.children.filter((c) => c.kind === "session");
     });
-    return { ...node, children: kept, ...(landed.length ? { pulls: [...(node.pulls ?? []), ...landed] } : {}) };
+    // Two attempts can hold the same one.
+    const pulls = [...new Map([...(node.pulls ?? []), ...landed].map((p) => [p.url ?? p, p])).values()];
+    return { ...node, children: kept, ...(landed.length ? { pulls } : {}) };
   });
 }
 
@@ -607,20 +703,15 @@ function plainBuilds(nodes: readonly Node[]): Node[] {
  * The lifetime of the rings. The builds of an issue share one: an open pull request of theirs
  * holds them all, a merged one takes away those that are finished and were there when it was
  * merged. `fates` is kept by the caller, so that a ring does not go because GitHub does not
- * answer, nor come back once GitHub stops listing its merge. One that was open until now stays
- * for `PARTING_MS`, counted from when the app is `hidden` no longer. A merge older than `keep`
- * milliseconds has no diamond left, so its rings are not waited for.
+ * answer, nor come back once GitHub stops listing its merge. With `pulls` off no pull request is
+ * drawn, so a ring with an open one stays.
  */
-export function dropMerged(nodes: readonly Node[], fates: Map<string, Fate>, options: Parameters<typeof endRings>[2] = {}): Node[] {
+export function dropMerged(nodes: readonly Node[], fates: Map<string, Fate>, { pulls = true } = {}): Node[] {
   // After the merges: what a build's pull request became is remembered while it is still its own.
-  return plainBuilds(endRings(nodes, fates, options));
+  return landBuilds(endRings(nodes, fates, pulls), pulls);
 }
 
-function endRings(
-  nodes: readonly Node[],
-  fates: Map<string, Fate>,
-  { now = Date.now(), keep = Infinity, parting = partingRings, hidden = (globalThis as any).document?.visibilityState === "hidden" } = {},
-): Node[] {
+function endRings(nodes: readonly Node[], fates: Map<string, Fate>, show: boolean): Node[] {
   const issues = new Map<number, Node[]>();
   for (const node of nodes) if (node.issue !== undefined) issues.set(node.issue, [...(issues.get(node.issue) ?? []), node]);
   const held = new Set<Node>();
@@ -631,16 +722,10 @@ function endRings(
     // An answer older than the merge may still call it open.
     const open = pulls.some((p) => (p.state === "open" || p.state === "draft") && !merges.has(p.url));
     const until = Math.max(...merged.map((p) => p.doneAt ?? Infinity));
-    // Only a merge with a diamond left to burst is waited for.
-    const bursts = attempts.some((node) => node.pulls?.some((p) => p.state === "merged" && (p.doneAt === undefined || now - p.doneAt < keep)));
     for (const node of attempts) {
-      if (open) {
-        fates.set(node.key, "open");
-        parting.delete(node.key);
-      } else if (merged.length) {
+      if (open) fates.set(node.key, "open");
+      else if (merged.length) {
         if (Date.parse(node.info?.createdAt ?? "") > until) continue;
-        if (!bursts) parting.delete(node.key);
-        else if (fates.get(node.key) === "open") parting.set(node.key, null);
         fates.set(node.key, "merged");
       } else if (pulls.some((p) => p.state === "closed") && fates.get(node.key) === "open") fates.delete(node.key);
     }
@@ -648,15 +733,11 @@ function endRings(
   }
   for (const key of [...fates.keys()].slice(0, -FATES)) fates.delete(key);
   return nodes.flatMap((node) => {
-    const children = endRings(node.children, fates, { now, keep, parting, hidden });
-    const finished = node.state === "idle" || node.state === "inactive";
-    // What a build started itself is a shape of its own, and stays one.
-    if (parting.get(node.key) === null && !hidden) parting.set(node.key, now);
-    const since = parting.get(node.key);
-    const staying = since === null || (since !== undefined && now - since < PARTING_MS);
-    // A plain build with its diamond left is taken by `plainBuilds`, which hands that to the lead.
+    const children = endRings(node.children, fates, show);
+    // A build with its diamond left is taken by `landBuilds`, which hands that to the lead.
     const plain = !node.stepped && issues.get(node.issue!)?.length === 1;
-    if (node.issue !== undefined && finished && !staying && fates.get(node.key) === "merged" && !(plain && node.pulls))
+    if (node.issue !== undefined && finished(node) && fates.get(node.key) === "merged" && !(node.pulls && (plain || show)))
+      // What a build started itself is a shape of its own, and stays one.
       return children.filter((child) => child.kind === "session");
     return [{ ...node, held: held.has(node) || undefined, children }];
   });
@@ -717,11 +798,13 @@ export function dropIdle(nodes: readonly Node[], ms: number, now: number): Node[
   return nodes.flatMap((node) => {
     if (node.kind !== "session" && node.kind !== "workspace") return [node];
     const children = dropIdle(node.children, ms, now);
+    // What follows a pull request up leaves it as any other session leaves the orbit.
+    const pulls = node.pulls?.map((pull) => (pull.follow ? { ...pull, follow: dropIdle(pull.follow, ms, now) } : pull));
     const resting = (node.state === "idle" || node.state === "inactive") && !node.unread && !node.badge && !node.pulls && !node.held;
     // A workspace says nothing about its age, so an idle one without sessions goes at once.
     const old = node.kind === "workspace" || now - lastActive(node) >= ms;
     if (resting && old && !children.some((c) => c.kind === "session" || c.state === "working")) return [];
-    return [{ ...node, children }];
+    return [{ ...node, pulls: pulls?.map(({ follow, ...pull }) => (follow?.length ? { ...pull, follow } : pull)), children }];
   });
 }
 
@@ -731,6 +814,7 @@ export function countStates(nodes: readonly Node[]): Record<State, number> {
     for (const node of list) {
       if (node.kind === "session") counts[node.state] += 1;
       walk(node.children);
+      walk(followersOf(node));
     }
   };
   walk(nodes);
@@ -744,6 +828,7 @@ export function needingYou(nodes: readonly Node[]): Node[] {
       ? [node]
       : []),
     ...needingYou(node.children),
+    ...needingYou(followersOf(node)),
   ]);
 }
 
@@ -751,8 +836,8 @@ export function needingYou(nodes: readonly Node[]): Node[] {
  * What the sidebar draws: what is active now, and whoever needs the user but was left out of it.
  * `all` is the whole tree; `keepMerged` and `hideIdle` are in milliseconds.
  */
-export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle: number, now: number) {
-  const tree = dropIdle(onlyActive(dropDonePulls(all, keepMerged, now), true), hideIdle, now);
+export function sidebarShapes(all: readonly Node[], keepMerged: number, hideIdle: number, now: number, pulls = true) {
+  const tree = dropIdle(onlyActive(dropDonePulls(all, keepMerged, now, pulls), true), hideIdle, now);
   return { bodies: withNeedingYou(tree, all), center: null };
 }
 
@@ -763,6 +848,7 @@ export function withNeedingYou(tree: readonly Node[], all: readonly Node[]): Nod
   const see = (node: Node) => {
     seen.add(node.key);
     node.children.forEach(see);
+    followersOf(node).forEach(see);
   };
   tree.forEach(see);
   // An extra shape draws all under it too, so it leaves out the rings drawn already. What

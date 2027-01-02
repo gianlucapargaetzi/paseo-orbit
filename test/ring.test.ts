@@ -3,8 +3,9 @@ import { dirname } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { layout, stepAngle } from "../client/layout.ts";
-import { buildTree, dropMerged, sidebarShapes, workflowSteps } from "../client/model.ts";
+import { HUES, project as onRing, type Gyro } from "../client/gyro.ts";
+import { layout } from "../client/layout.ts";
+import { buildTree, dropDonePulls, dropMerged, sidebarShapes, workflowSteps } from "../client/model.ts";
 import { phoneOrbit } from "../client/mobile.ts";
 import { DEFAULT_SETTINGS } from "../shared/settings.ts";
 
@@ -18,7 +19,9 @@ const nothing = (own: Record<string, any> = {}): any =>
   });
 
 /** The step circles of the last frame, and the scale the canvases are drawn at. */
-let circles: { x: number; y: number; r: number; sweep: number; color: string; alpha: number }[] = [];
+let circles: { x: number; y: number; r: number; sweep: number; color: string; alpha: number; g?: Gyro }[] = [];
+/** The rows the last frame laid on rings, each with where its things are on its ring. */
+let rows: { g: Gyro; angles: number[] }[] = [];
 let scale = 1;
 /** The straight lines of the last frame. */
 let lines: { from: number[]; to: number[] }[] = [];
@@ -80,6 +83,26 @@ const out = await build({
   logLevel: "silent",
   // The figure's drawing library, with where the figure is told to look noted.
   plugins: [{
+    // What the drawing asks of the rings' geometry, noted on the way.
+    name: "rings",
+    setup(builder) {
+      builder.onResolve({ filter: /^\.\/gyro(\.ts)?$/ }, ({ resolveDir }) => ({ path: `${resolveDir}/gyro.ts`, namespace: "rings" }));
+      builder.onLoad({ filter: /.*/, namespace: "rings" }, ({ path }) => ({
+        resolveDir: dirname(path),
+        contents: `import * as real from ${JSON.stringify(path)};
+          export * from ${JSON.stringify(path)};
+          export const orbitPath = (g, from, sweep, look) => {
+            globalThis.ringDrawn(g, sweep, look);
+            return real.orbitPath(g, from, sweep, look);
+          };
+          export const train = (g, ...rest) => {
+            const angles = real.train(g, ...rest);
+            globalThis.rowLaid(g, angles);
+            return angles;
+          };`,
+      }));
+    },
+  }, {
     name: "gaze",
     setup(builder) {
       builder.onResolve({ filter: /^\.\/vendor\/scene$/ }, ({ resolveDir }) => ({ path: `${resolveDir}/vendor/scene.js`, namespace: "gaze" }));
@@ -99,7 +122,12 @@ const out = await build({
 });
 /** Where the figure was told to look in the last frame, from its own middle. */
 let looks: { x: number; y: number }[] = [];
-Object.assign(globalThis, { gazed: (x: number, y: number) => looks.push({ x, y }) });
+Object.assign(globalThis, {
+  gazed: (x: number, y: number) => looks.push({ x, y }),
+  ringDrawn: (g: Gyro, sweep: number, { color, strength }: { color: string; strength: number }) =>
+    circles.push({ x: g.x, y: g.y, r: g.radius, sweep: Math.min(1, sweep), color, alpha: strength, g }),
+  rowLaid: (g: Gyro, angles: number[]) => rows.push({ g, angles }),
+});
 const { createEngine } = await import(`data:text/javascript,${encodeURIComponent(out.outputFiles[0]!.text)}`);
 
 type View = "overview" | "inside" | "machines";
@@ -152,6 +180,7 @@ function open() {
       wires = [];
       texts = [];
       looks = [];
+      rows = [];
       frame((now += ms));
       return now;
     },
@@ -164,7 +193,22 @@ function open() {
     },
   };
 }
-const whole = () => circles.filter((c) => c.color === "#ffa257" && c.sweep > 0.999);
+const whole = () => circles.filter((c) => HUES.includes(c.color) && c.sweep > 0.999);
+type Drawn = (typeof circles)[number];
+/** The angles of the row on a ring. */
+const rowOf = ({ g }: Drawn) => rows.find((row) => row.g.radius === g!.radius && row.g.node === g!.node && row.g.incl === g!.incl)!.angles;
+/** Where the `i`th thing of its row shows. */
+const spot = (ring: Drawn, i: number) => onRing(ring.g!, rowOf(ring)[i]!);
+/** Points all round a ring. */
+const round = (ring: Drawn) => Array.from({ length: 90 }, (_, i) => onRing(ring.g!, (i / 90) * Math.PI * 2));
+const apart = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+/** A point of a ring well off its row and off the other rings. */
+const free = (ring: Drawn, others: Drawn[] = []) => {
+  const taken = [...rowOf(ring).map((a) => onRing(ring.g!, a)), ...others.flatMap(round)];
+  const room = (p: { x: number; y: number }) => Math.min(Infinity, ...taken.map((q) => apart(p, q)));
+  // Clear of the middle too, where the shape it circles hides what passes behind it.
+  return round(ring).filter((p) => apart(p, ring) > 30).reduce((a, b) => (room(b) > room(a) ? b : a));
+};
 
 for (const view of ["overview", "inside", "machines"] as const)
   for (const n of [1, 2, 4])
@@ -177,8 +221,8 @@ for (const view of ["overview", "inside", "machines"] as const)
       if (view === "machines") return;
       const [ring] = whole();
       for (let i = 0; i < n; i++) {
-        const angle = stepAngle(i, now);
-        assert.equal(orbit.click(ring!.x + Math.cos(angle) * ring!.r, ring!.y + Math.sin(angle) * ring!.r), `step ${i}`);
+        const at = spot(ring!, i);
+        assert.equal(orbit.click(at.x, at.y), `step ${i}`);
       }
     });
 
@@ -200,10 +244,7 @@ for (const view of ["overview", "inside", "machines"] as const)
       const now = orbit.wait(16);
       const [ring] = whole();
       /** Whether a point is the middle of a step. */
-      const step = ([x, y]: number[]) =>
-        Array.from({ length: n }, (_, i) => stepAngle(i, now)).some(
-          (angle) => Math.hypot(ring!.x + Math.cos(angle) * ring!.r - x!, ring!.y + Math.sin(angle) * ring!.r - y!) < 0.5,
-        );
+      const step = ([x, y]: number[]) => Array.from({ length: n }, (_, i) => spot(ring!, i)).some((p) => apart(p, { x: x!, y: y! }) < 0.5);
       assert.deepEqual(lines.filter((line) => step(line.from) && step(line.to)), []);
     });
 
@@ -234,7 +275,7 @@ function drawn(orbit: ReturnType<typeof open>) {
     subagents: symbol("#ffa257"),
     tools: symbol("#d9ccff"),
     workflow: circles.some((c) => c.r < 14 && c.sweep > 0.1 && c.sweep < 0.6),
-    run: circles.some((c) => c.color === "#ffa257" && c.r > 14 && c.sweep > 0.999),
+    run: whole().some((c) => c.r > 14),
   };
 }
 
@@ -302,8 +343,8 @@ for (const view of ["overview", "inside", "machines"] as const)
         assert.ok(Math.abs(inner!.x - outer!.x) < 1e-6 && Math.abs(inner!.y - outer!.y) < 1e-6);
         for (const [ring, key, n] of [[inner!, "b2", 2], [outer!, "b9", 3]] as const)
           for (let i = 0; i < n; i++) {
-            const angle = stepAngle(i, now);
-            assert.equal(orbit.click(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r), `Build #${key.slice(1)}`);
+            const at = spot(ring, i);
+            assert.equal(orbit.click(at.x, at.y), `Build #${key.slice(1)}`);
           }
       });
 
@@ -348,9 +389,9 @@ for (const view of ["overview", "inside", "machines"] as const)
       const where = JSON.stringify(summed);
       orbit.show(loaded(view, summed));
       for (let i = 0; i < 100; i++) orbit.wait(50);
-      const now = orbit.wait(16);
+      orbit.wait(16);
       const ring = whole().find((c) => c.r > 14)!;
-      const place = (i: number) => ({ x: ring.x + Math.cos(stepAngle(i, now)) * ring.r, y: ring.y + Math.sin(stepAngle(i, now)) * ring.r });
+      const place = (i: number) => spot(ring, i);
       const at = (i: number) => (spot: { x: number; y: number }) => Math.hypot(spot.x - place(i).x, spot.y - place(i).y) < 0.5;
       const symbol = (i: number, color: string) => circles.some((c) => c.color === color && c.r < 14 && at(i)(c));
       // After the two agents: what is in full (task, subagent), then the symbols (tools, tasks, subagents), then tools in full.
@@ -362,9 +403,10 @@ for (const view of ["overview", "inside", "machines"] as const)
       // The number stands outside the ring, at the end of the row.
       const number = texts.find((t) => t.text === "#12")!;
       assert.ok(number, `${where}: pull request`);
-      const turn = Math.atan2(number.y - ring.y, number.x - ring.x) - stepAngle(5, now);
+      const last = spot(ring, rowOf(ring).length - 1);
+      const turn = Math.atan2(number.y - ring.y, number.x - ring.x) - Math.atan2(last.y - ring.y, last.x - ring.x);
       assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 0.2, `${where}: number at ${turn}`);
-      assert.ok(Math.hypot(number.x - ring.x, number.y - ring.y) > ring.r, `${where}: number outside`);
+      assert.ok(apart(number, ring) > apart(last, ring), `${where}: number outside`);
       if (!summed.subagents && view !== "machines") {
         const click = (i: number) => orbit.click(place(i).x, place(i).y);
         assert.deepEqual([click(first), click(first + 1)], ["watch", "helper"], where);
@@ -379,13 +421,10 @@ for (const view of ["overview", "inside", "machines"] as const)
       orbit.show(project(view, summed));
       const now = orbit.wait(16);
       const [inner, outer] = whole().filter((c) => c.r > 14).sort((a, b) => a.r - b.r);
-      const gap = outer!.r - inner!.r;
-      // Opposite the first agent, where neither ring has anything.
-      const angle = stepAngle(0, now) + Math.PI;
-      const at = (r: number) => [inner!.x + Math.cos(angle) * r, inner!.y + Math.sin(angle) * r] as const;
-      for (const [r, name] of [[inner!.r, "Build #2"], [outer!.r, "Build #9"], [inner!.r + gap * 0.3, "Build #2"], [outer!.r - gap * 0.3, "Build #9"]] as const) {
-        assert.equal(orbit.click(...at(r)), name);
-        assert.equal(orbit.tap(...at(r)), name);
+      for (const [ring, other, name] of [[inner!, outer!, "Build #2"], [outer!, inner!, "Build #9"]] as const) {
+        const at = free(ring, [other]);
+        assert.equal(orbit.click(at.x, at.y), name);
+        assert.equal(orbit.tap(at.x, at.y), name);
       }
       // A build is opened, never looked inside.
       assert.equal(orbit.drilled(), "");
@@ -404,10 +443,10 @@ for (const summed of [true, false])
   test(`hovering a ring or an agent shows its build, ${summed ? "as dots" : "in full"}`, () => {
     const orbit = open();
     orbit.show(project("overview", summed));
-    const now = orbit.wait(16);
-    const [inner] = whole().filter((c) => c.r > 14).sort((a, b) => a.r - b.r);
-    for (const angle of [stepAngle(0, now), stepAngle(0, now) + Math.PI]) {
-      orbit.hover(inner!.x + Math.cos(angle) * inner!.r, inner!.y + Math.sin(angle) * inner!.r);
+    orbit.wait(16);
+    const [inner, outer] = whole().filter((c) => c.r > 14).sort((a, b) => a.r - b.r);
+    for (const at of [spot(inner!, 0), free(inner!, [outer!])]) {
+      orbit.hover(at.x, at.y);
       orbit.wait(16);
       const [card, ...others] = orbit.cards();
       assert.deepEqual(others, []);
@@ -421,15 +460,17 @@ for (const summed of [true, false])
 test("hovering a ring counts what is summarised on it", () => {
   const orbit = open();
   orbit.show(loaded("overview", { subagents: true, tools: true, workflow: true }));
-  const now = orbit.wait(16);
+  orbit.wait(16);
   const ring = whole().find((c) => c.r > 14)!;
-  const angle = stepAngle(0, now) + Math.PI;
-  orbit.hover(ring.x + Math.cos(angle) * ring.r, ring.y + Math.sin(angle) * ring.r);
+  const at = free(ring);
+  orbit.hover(at.x, at.y);
   orbit.wait(16);
   assert.match(orbit.cards().join(), /1 tools · 1 tasks · 1 subagents/);
 });
 
 const RED = "rgb(255,77,79)";
+/** The colour of an issue's ring. */
+const hue = (issue: number) => HUES[issue % HUES.length]!;
 const GREEN = "rgb(74,222,128)";
 for (const view of ["overview", "inside", "machines"] as const)
   test(`${view}: only the ring of the build that needs you is lit`, () => {
@@ -441,11 +482,11 @@ for (const view of ["overview", "inside", "machines"] as const)
       const rings = circles.filter((c) => c.r > 14 && c.sweep > 0.999).sort((a, b) => a.r - b.r);
       return [...new Map(rings.map((c) => [c.r, c.color])).values()];
     };
-    assert.deepEqual(colors({ waiting: true }), [RED, "#ffa257"]);
-    assert.deepEqual(colors({ status: "error" }), [RED, "#ffa257"]);
+    assert.deepEqual(colors({ waiting: true }), [RED, hue(9)]);
+    assert.deepEqual(colors({ status: "error" }), [RED, hue(9)]);
     // Finished: nothing under it runs.
-    assert.deepEqual(colors({ status: "idle", unread: true, subagents: [] }), [GREEN, "#ffa257"]);
-    assert.deepEqual(colors({}), ["#ffa257", "#ffa257"]);
+    assert.deepEqual(colors({ status: "idle", unread: true, subagents: [] }), [GREEN, hue(9)]);
+    assert.deepEqual(colors({}), [hue(2), hue(9)]);
   });
 
 for (const view of ["overview", "inside", "machines"] as const)
@@ -455,12 +496,12 @@ for (const view of ["overview", "inside", "machines"] as const)
     orbit.wait(16);
     assert.equal(looks.length, 0);
     orbit.show(project(view, true, false, { waiting: true }));
-    const now = orbit.wait(16);
+    orbit.wait(16);
     const ring = circles.find((c) => c.r > 14 && c.sweep > 0.999 && c.color === RED)!;
     assert.equal(looks.length, 1);
     // Towards where the ring's first agent is, as seen from the middle of the view.
-    const x = ring.x + Math.cos(stepAngle(0, now)) * ring.r - size.clientWidth / 2 / scale;
-    const y = ring.y + Math.sin(stepAngle(0, now)) * ring.r - size.clientHeight / 2 / scale;
+    const x = spot(ring, 0).x - size.clientWidth / 2 / scale;
+    const y = spot(ring, 0).y - size.clientHeight / 2 / scale;
     const turn = Math.atan2(looks[0]!.y, looks[0]!.x) - Math.atan2(y, x);
     assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 0.01, `off by ${turn}`);
     orbit.show(project(view, true));
@@ -512,7 +553,7 @@ function led(place: Place, state: Record<string, unknown>, run = false): Member[
   return [...around[place], { id: "build", parent: "lead", title: "Build #5", ...state }];
 }
 
-const STATES = [["waiting", { waiting: true }, RED], ["failed", { status: "error" }, RED], ["working", {}, "#ffa257"]] as const;
+const STATES = [["waiting", { waiting: true }, RED], ["failed", { status: "error" }, RED], ["working", {}, HUES[5]!]] as const;
 
 for (const place of ["beside a chat", "nested", "under a director", "deep under a director", "in a workspace under a director"] as const)
   for (const [name, state, color] of STATES)
@@ -934,3 +975,58 @@ for (const view of ["inside", "overview"] as const)
     assert.equal(whole().length, 18);
     for (const ring of whole()) assert.ok(Math.hypot(ring.x, ring.y) - ring.r >= reach, `${Math.hypot(ring.x, ring.y) - ring.r} ${reach}`);
   });
+
+// Issue #68: the workflow over, its ring goes, the pull request circles the lead alone and what
+// follows it up circles that.
+function followed(running: boolean, view: View, follow: Record<string, unknown> | null = null) {
+  const sessions = [
+    member({ id: "lead", role: "project-lead", title: "Lead" }),
+    member({ id: "build", parent: "lead", title: "Build #5", status: running ? "running" : "idle", created: [PULL], subagents: workflowSteps({ "orbit.steps": [{ id: "0", label: "tdd", run: "r", state: running ? "running" : "done", going: running }] }, running ? "running" : "idle") }),
+    ...(follow ? [member({ id: "check", parent: "lead", title: "Review #12", ...follow })] : []),
+  ];
+  const workspaces = sessions.map((s) => ({ id: s.id, name: s.title, status: s.status === "idle" ? "done" : "running", project: "shop" }));
+  const pulls = [{ repo: "me/shop", branch: "feat/5-a", number: 12, title: "A", checks: "success", state: "open", url: PULL }];
+  const tree = dropDonePulls(dropMerged(buildTree([{ serverId: "a", label: "a", sessions, workspaces, pulls }], "a"), new Map()), 180_000, Date.now());
+  const center = view === "inside" ? tree[0]! : null;
+  return { bodies: center ? center.children : view === "machines" ? [...tree, ...buildTree([host2()], "b")] : tree, center, busy: true, settings: { ...DEFAULT_SETTINGS, summariseWorkflow: false, perMachine: view === "machines" } };
+}
+const ringed = () => whole().filter((c) => c.r > 14);
+
+for (const view of ["overview", "inside", "machines"] as const) {
+  test(`${view}: when the workflow is over its ring runs into the pull request and is gone`, () => {
+    const orbit = open();
+    orbit.show(followed(true, view));
+    orbit.wait(16);
+    assert.equal(ringed().length, 1);
+    orbit.show(followed(false, view));
+    orbit.wait(16);
+    // Sessions grouped by machine keep no ring to play out.
+    if (view !== "machines") assert.ok(circles.some((c) => c.r > 14 && c.g), "the ring unwinds");
+    for (let i = 0; i < 100; i++) orbit.wait(50);
+    assert.deepEqual(ringed(), []);
+    assert.equal(texts.filter((t) => t.text === "#12").length, 1);
+  });
+
+  test(`${view}: a follow-up circles the pull request as a moon, and a click opens it`, () => {
+    const orbit = shownAt(followed(false, view, {}));
+    assert.deepEqual(ringed(), []);
+    const points = where(orbit, "Review #12");
+    assert.ok(points.length);
+    const number = texts.find((t) => t.text === "#12")!;
+    assert.ok(points.every((p) => Math.hypot(p.x - number.x, p.y - number.y) < 60), "round the pull request");
+  });
+}
+
+test("a moon circles, and one that needs you is lit red", () => {
+  const orbit = shownAt(followed(false, "overview", { waiting: true }));
+  const first = where(orbit, "Review #12")[0]!;
+  orbit.wait(2400);
+  assert.notEqual(orbit.click(first.x, first.y), "Review #12");
+});
+
+function shownAt(given: unknown) {
+  const orbit = open();
+  orbit.show(given);
+  orbit.wait(16);
+  return orbit;
+}

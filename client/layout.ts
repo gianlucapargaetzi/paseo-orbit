@@ -3,6 +3,7 @@
 // Every body takes a disc as wide as all that circles it, and the discs share one orbit round
 // the figure. A body with sessions under it is a lead: they circle it. No session has its name
 // written; a workspace's several sessions have no body between them and keep together as a group.
+import { gyro, project, runIndex, seatAngle, train, type Gyro } from "./gyro.ts";
 import type { Node } from "./model";
 
 const TAU = Math.PI * 2;
@@ -36,7 +37,8 @@ export const TINY = 0.5;
 const GLIDE_MS = 200;
 
 export type Placed = { key: string; node: Node; x: number; y: number; r: number; depth: number };
-export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; steps: (Placed & { angle: number })[] };
+/** `index` gives a run its colour and axis, `item` is how large what rides on it is. */
+export type Run = { id: string; run: string; owner: string; x: number; y: number; radius: number; index: number; gyro: Gyro; item: number; steps: (Placed & { angle: number })[] };
 export type Layout = { spots: Map<string, Placed>; runs: Run[]; builds: BuildRing[]; sums: Sum[]; sizes: Map<string, Size> };
 /** A lead's build of one issue: its newest session, and the workflow agents of every attempt. */
 export type Build = { issue: number; node: Node; agents: Node[]; attempts: Node[]; members: Node[] };
@@ -59,6 +61,9 @@ export type BuildRing = {
   y: number;
   radius: number;
   reach: number;
+  /** The issue's colour and axis, and where the ring is now. */
+  index: number;
+  gyro: Gyro;
   full: boolean;
   dots: Placed[];
   leaves: Placed[];
@@ -106,6 +111,8 @@ export type Input = {
   outer?(node: Node, own: number, bare: boolean, ring: number, clear: number): number;
   /** Milliseconds since the last frame; without, everything is placed at once. */
   elapsed?: number;
+  /** With reduced motion asked for, rings do not turn. */
+  still?: boolean;
 };
 
 type Shape = {
@@ -209,18 +216,29 @@ export function ringRadii(rooms: readonly Room[], first: number, gap: number, do
   });
 }
 
-/** A build's ring round (`x`, `y`): one place after another, closer when they are more than a round. */
-export function buildRing(build: Build, riders: Riders, marks: Marks, owner: string, x: number, y: number, radius: number, full: boolean, now: number): BuildRing {
-  const total = build.agents.length + riders.leaves.length + riders.sums.length + riders.services.length + riders.pulls;
-  const gap = TAU / Math.max(PLACES, total);
+/** Which of the `of` rings round a shape this one is, which says where its row shows. */
+export type Seat = { i: number; of: number };
+
+/** How much a thing on a ring that stands at `depth` is drawn larger in front than at the back. */
+export const near = (depth: number) => 0.8 + 0.4 * depth;
+
+/**
+ * A build's ring round (`x`, `y`): a row of its agents, then all else it has, the pull requests
+ * last. `clock` turns the ring, `now` circles what is on it.
+ */
+export function buildRing(build: Build, riders: Riders, marks: Marks, owner: string, x: number, y: number, radius: number, full: boolean, now: number, seat: Seat = { i: 0, of: 1 }, clock = now): BuildRing {
+  const ring = gyro(build.issue, x, y, radius, clock);
+  const count = build.agents.length + riders.leaves.length + riders.sums.length + riders.services.length;
+  const item = Math.max(marks.dot, riders.leaves.length || riders.services.length ? marks.leaf : 0, riders.sums.length ? marks.sum : 0);
+  const angles = train(ring, count, riders.pulls, item, seatAngle(seat.i, seat.of, now), seat.of);
   let taken = 0;
   const next = () => {
-    const angle = stepAngle(0, now) + taken++ * gap;
-    return { angle, x: x + Math.cos(angle) * radius, y: y + Math.sin(angle) * radius };
+    const angle = angles[taken++]!;
+    return { angle, ...project(ring, angle) };
   };
   const place = (r: number) => (node: Node) => {
     const at = next();
-    return { key: node.key, node, x: at.x, y: at.y, r, depth: (Math.sin(at.angle) + 1) / 2 };
+    return { key: node.key, node, x: at.x, y: at.y, r: r * near(at.depth), depth: at.depth };
   };
   const dots = build.agents.map(place(marks.dot));
   const leaves = riders.leaves.map(place(marks.leaf));
@@ -232,9 +250,25 @@ export function buildRing(build: Build, riders: Riders, marks: Marks, owner: str
     const at = next();
     return { name, x: at.x, y: at.y, r: marks.leaf };
   });
-  const pulls = Array.from({ length: riders.pulls }, next);
+  const pulls = Array.from({ length: riders.pulls }, () => {
+    const at = next();
+    return { x: at.x, y: at.y, angle: Math.atan2(at.y - y, at.x - x) };
+  });
   const reach = radius + roomOf(riders, marks).out;
-  return { owner, issue: build.issue, node: build.node, attempts: build.attempts, x, y, radius, reach, full, dots, leaves, sums, services, pulls };
+  return { owner, issue: build.issue, node: build.node, attempts: build.attempts, x, y, radius, reach, index: build.issue, gyro: ring, full, dots, leaves, sums, services, pulls };
+}
+
+/** The circle of one workflow run, its steps in a row on it. */
+export function runRing(owner: string, run: string, nodes: readonly Node[], x: number, y: number, radius: number, item: number, now: number, seat: Seat, clock = now): Run {
+  const id = `${owner}|${run}`;
+  const index = runIndex(id);
+  const ring = gyro(index, x, y, radius, clock);
+  const angles = train(ring, nodes.length, 0, item, seatAngle(seat.i, seat.of, now), seat.of);
+  const steps = nodes.map((node, i) => {
+    const at = project(ring, angles[i]!);
+    return { key: node.key, node, x: at.x, y: at.y, r: item * near(at.depth), depth: at.depth, angle: angles[i]! };
+  });
+  return { id, run, owner, x, y, radius, index, gyro: ring, item, steps };
 }
 
 /** The runs that get a circle, each with the steps shown on it: the latest of both. */
@@ -266,9 +300,6 @@ export function summarise(members: Node[], runs: [string, Node[]][], tools: numb
     sums,
   };
 }
-
-/** Where the `i`th step of a run is: one place after another from the top, the whole row circling. */
-export const stepAngle = (i: number, now: number) => now / 3500 - TAU / 4 + (i * TAU) / PLACES;
 
 /**
  * How far the `i`th of `n` steps has gone into their pull request at `k` (0..1): the nearest
@@ -502,16 +533,17 @@ export function layout(bodies: readonly Node[], input: Input): Layout {
       const at = on(shape.leaves.length + i);
       out.sums.push({ owner: shape.node.key, ...sum, x: at.x, y: at.y, r: target.unit * k * SUM });
     });
-    for (const run of shape.runs) {
-      const steps = run.steps.map((node, i) => {
-        // Places next to each other, so steps appear one after another.
-        const a = stepAngle(i, now);
-        return { ...place(node, x + Math.cos(a) * run.radius, y + Math.sin(a) * run.radius, step, a), angle: a };
-      });
-      out.runs.push({ id: `${shape.node.key}|${run.run}`, run: run.run, owner: shape.node.key, x, y, radius: run.radius, steps });
-    }
-    for (const { build, riders, marks, radius } of shape.builds)
-      out.builds.push(buildRing(build, riders, marks, shape.node.key, x, y, radius, !input.summed?.workflow, now));
+    const clock = input.still ? 0 : now;
+    // The workflows of one shape are spaced evenly round it, its runs first.
+    const of = shape.runs.length + shape.builds.length;
+    shape.runs.forEach((run, i) => {
+      const placed = runRing(shape.node.key, run.run, run.steps, x, y, run.radius, step, now, { i, of }, clock);
+      for (const spot of placed.steps) out.spots.set(spot.key, spot);
+      out.runs.push(placed);
+    });
+    shape.builds.forEach(({ build, riders, marks, radius }, i) =>
+      out.builds.push(buildRing(build, riders, marks, shape.node.key, x, y, radius, !input.summed?.workflow, now, { i: shape.runs.length + i, of }, clock)),
+    );
     shape.kids.forEach((kid, i) => {
       // A body's sessions circle it. A group has none, so its sessions keep their places in it.
       const a = shape.shift ? along : (shape.own ? now / 9000 : 0) + (i / shape.kids.length) * TAU + base;
