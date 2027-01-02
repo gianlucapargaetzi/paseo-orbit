@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { absorbing, layout, type Placed } from "../client/layout.ts";
+import { absorbing, beyond, layout, type Layout, type Placed } from "../client/layout.ts";
 
 const node = (key: string, children: any[] = [], kind = "session") => ({ key, name: key, kind, children }) as any;
 const step = (key: string, run: string) => ({ key, name: key, kind: "subagent", step: true, run, children: [] }) as any;
@@ -42,14 +42,14 @@ test("sessions circle their lead", () => {
   assert.ok(Math.abs(angle(0) - angle(9000)) > 0.5);
 });
 
-test("each workflow run has its own circle, outside plain subagents", () => {
+test("each workflow run has its own circle, inside plain subagents", () => {
   const two = node("s", [node("s/sub", [], "subagent"), step("a", "one"), step("b", "two"), step("c", "two")]);
   const { spots, runs } = at("full", 0, [two]);
   assert.deepEqual(runs.map((r) => [r.run, r.steps.length]), [["one", 1], ["two", 2]]);
   const centre = spots.get("s")!;
   const sub = spots.get("s/sub")!;
   const inner = Math.hypot(sub.x - centre.x, sub.y - centre.y);
-  assert.ok(runs[0]!.radius > inner && runs[1]!.radius > runs[0]!.radius);
+  assert.ok(runs[1]!.radius < inner && runs[1]!.radius > runs[0]!.radius);
 });
 
 test("a ring holds twelve", () => {
@@ -160,7 +160,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
   };
   const pulled = new Set(["c0", "c2"]);
   // How far a pull request circling a session reaches, as the engine reckons it.
-  const outer = (of: { key: string }, own: number, _run: number, bare: boolean) =>
+  const outer = (of: { key: string }, own: number, bare: boolean) =>
     pulled.has(of.key) ? (bare ? own * 1.6 : own * 2.2 * 0.55 + 34) : 0;
   for (let n = 1; n <= 6; n++) {
     const kids = Array.from({ length: n }, (_, i) => node(`c${i}`));
@@ -171,7 +171,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
         const family = [...spots.values()].filter((spot) => spot.key !== "other");
         const where = `${n} in ${view} at ${now}`;
         for (const spot of spots.values()) {
-          const reach = Math.max(spot.r, outer(spot.node, spot.r, 0, sizes.get(spot.key)?.bare ?? false));
+          const reach = Math.max(spot.r, outer(spot.node, spot.r, sizes.get(spot.key)?.bare ?? false));
           const clear = Math.hypot(spot.x, spot.y) - reach - box.robot;
           assert.ok(clear >= 12, `${where}: ${spot.key} is ${clear.toFixed(1)} off the figure`);
           const past = Math.max(Math.abs(spot.x) + reach - box.width / 2, Math.abs(spot.y) + reach - box.height / 2);
@@ -187,7 +187,7 @@ test("a lead and its sessions stay clear of the figure and each other", () => {
 
 test("pull request numbers get room of their own until space runs out", () => {
   const kids = (n: number) => [node("lead", Array.from({ length: n }, (_, i) => node(`c${i}`)))];
-  const outer = (of: { key: string }, own: number, _run: number, bare: boolean) => (of.key === "c0" ? (bare ? own * 1.6 : own * 1.2 + 34) : 0);
+  const outer = (of: { key: string }, own: number, bare: boolean) => (of.key === "c0" ? (bare ? own * 1.6 : own * 1.2 + 34) : 0);
   const level = (n: number) => layout(kids(n), { ...boxes.full, robot: 67, now: 0, outer }).sizes.get("c0")!.bare;
   assert.equal(level(1), false);
   assert.equal(level(6), true);
@@ -412,4 +412,78 @@ test("under a director, leads circle it and each build circles its own lead", ()
         assert.ok(far(build, own) < far(build, not), `${build} is nearer ${not} at ${now}`);
     }
   }
+});
+
+/** A lead with two builds, a workflow of its own and one of everything else. */
+const everything = () =>
+  node("lead", [
+    loaded("b1", 1),
+    build("b2", 2, 3),
+    agent("mine"),
+    node("sub", [], "subagent"),
+    node("task", [], "task"),
+    { ...node("shard", [node("shard/sub", [], "subagent")]), issue: 9, shard: true },
+    node("chat"),
+  ]);
+const off = (spot: { x: number; y: number }, from: { x: number; y: number }) => Math.hypot(spot.x - from.x, spot.y - from.y);
+/** How far out the lead's outermost ring goes, its own workflow's included. */
+const rim = (out: Layout) =>
+  Math.max(...out.builds.map((ring) => ring.reach), ...out.runs.map((run) => run.radius + Math.max(...run.steps.map((s) => s.r))));
+
+test("all of a lead that is on no ring is clearly outside every ring", () => {
+  const own = { ...held, tools: (n: any) => (n.key === "lead" ? 2 : held.tools(n)) };
+  for (const [view, box] of Object.entries(rings))
+    for (const summed of combinations)
+      for (let now = 0; now < 40_000; now += 1999) {
+        const out = layout([everything()], { ...box, ...own, now, summed });
+        const lead = out.spots.get("lead")!;
+        const where = `${view} ${JSON.stringify(summed)} at ${now}`;
+        const edge = rim(out);
+        // Clearly: more than what keeps two rings apart.
+        const clear = (spot: { x: number; y: number; r: number }, what: string) =>
+          assert.ok(off(spot, lead) - spot.r >= edge + lead.r * 0.3, `${where}: ${what}`);
+        const ringed = new Set(["lead", "mine", "b1/task", "b1/sub"]);
+        for (const spot of out.spots.values()) if (!ringed.has(spot.key)) clear(spot, spot.key);
+        for (const sum of out.sums) clear(sum, sum.kind);
+        // Pull requests and services of the lead go round the circle its symbols are on.
+        const size = out.sizes.get("lead")!;
+        assert.ok(size.clear > edge + lead.r * 0.3, `${where}: circle`);
+        if (summed.tools) assert.ok(out.sums.some((sum) => sum.owner === "lead" && sum.kind === "tools"), where);
+      }
+});
+
+test("a lead's own workflow and its builds are its innermost circles", () => {
+  const out = layout([everything()], { ...views.large, ...held });
+  const radii = [out.runs[0]!.radius, ...out.builds.map((ring) => ring.radius)];
+  assert.ok(radii.every((r, i) => r > (radii[i - 1] ?? out.spots.get("lead")!.r)), `${radii}`);
+});
+
+test("what a shard has keeps off the rings too", () => {
+  const out = layout([everything()], { ...views.large, ...held });
+  const lead = out.spots.get("lead")!;
+  for (let now = 0; now < 40_000; now += 997) {
+    const at = layout([everything()], { ...views.large, ...held, now });
+    const sub = at.spots.get("shard/sub")!;
+    assert.ok(off(sub, at.spots.get("lead")!) - sub.r > rim(at) + lead.r * 0.1, `at ${now}`);
+  }
+});
+
+test("room is kept for pull requests and services outside the rings, on their circle", () => {
+  let asked = { ring: -1, clear: -1 };
+  const outer = (_: unknown, __: number, ___: boolean, ring: number, clear: number) => ((asked = { ring, clear }), clear + 20);
+  const out = layout([node("lead", [build("b1", 1, 2)])], { ...views.large, outer });
+  assert.equal(asked.clear, out.sizes.get("lead")!.clear);
+  assert.ok(asked.clear > out.builds[0]!.reach);
+});
+
+test("without a ring everything stays close, and no circle is set apart", () => {
+  const body = node("s", [node("s/a", [], "subagent"), node("s/b", [], "task")]);
+  const out = layout([body], { ...boxes.full, robot: 60, now: 0 });
+  const own = out.spots.get("s")!;
+  assert.equal(out.sizes.get("s")!.clear, 0);
+  assert.ok(off(out.spots.get("s/a")!, own) < own.r * 2);
+});
+
+test("outside a ring is past it by two steps and what lies there", () => {
+  assert.equal(beyond(100, 6, 9), 121);
 });
